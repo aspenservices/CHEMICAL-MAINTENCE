@@ -2172,6 +2172,327 @@ body.dark .late-admin.quiet{background:#22201D;border-color:#3A352F}
 .boot-wait{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99990;background:#0D2B3D;color:#FFFFFF;padding:11px 16px;border-radius:12px;font:600 14px 'Source Sans 3',sans-serif;max-width:92vw;box-shadow:0 8px 30px rgba(0,0,0,.28);text-align:center;line-height:1.4}
 .boot-wait.offline{background:#7C2D12}
 </style>
+<style id="v199-style">
+/* ═══ v1.9.9 — SCHEDULE A/B: fits the window, reads bigger ═══════════════
+   Measured on 1.9.8 at 1920 × 958 with rows like the real schedule: the grid
+   needed 2,270 px inside 1,672 (598 px of sideways scroll), the columns were
+   426–477 px and different in each week, the smallest text was 9 px.
+
+   Root cause of the sideways scroll: `repeat(5,1fr)`. `1fr` is
+   minmax(auto,1fr), so a column could not get narrower than its widest row
+   at FULL length — whole client name plus every badge. Tracks are now
+   minmax(0,1fr); inside a row the name gives way first, down to a floor,
+   and after that the flags drop whole, one by one. ═══════════════════════ */
+
+/* — every screen — */
+.cal-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+.cal-day-col{min-width:0}
+.cal-cc-hd{min-width:0}
+.cal-cc-hd>*{flex-shrink:0}
+.cal-cc-hd .cc-name{flex:1 1000 auto;min-width:5.5em;color:#2A1C0F}
+.cal-cc-hd .cc-wc-flag,.cal-cc-hd .cc-retention-flag{padding:0 4px;gap:1px}
+.cal-cc-hd .wb-ab{padding:1px 4px}
+/* flags: one line; the ones that do not fit wrap to a second line that is cut off */
+.cal-cc-hd .cc-flags{display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:10px 3px;flex:0 1 auto;min-width:20px;height:22px;overflow:hidden}
+.cal-cc-hd .cc-flags:not(:has(*)){display:none}
+/* _calFlagsTidy() closes the gap the dropped flags leave and says how many there are */
+.cal-cc-hd .cc-flags{position:relative}
+.cal-cc-hd .cc-flags[data-more]::after{content:"+" attr(data-more);position:absolute;right:1px;top:50%;transform:translateY(-50%);font-size:11px;font-weight:700;line-height:1;color:#6B6157}
+.cal-cc-hd .cc-flags.cc-flags-none>*{display:none}
+body.dark .cal-cc-hd .cc-flags[data-more]::after{color:#C4B8A6}
+/* an opened card shows every flag */
+.cal-cc:has(.cc-body.open) .cal-cc-hd .cc-flags{height:auto;max-width:none!important;overflow:visible;row-gap:3px;padding:3px 0}
+.cal-cc:has(.cc-body.open) .cal-cc-hd .cc-flags>*{display:inline-flex}
+.cal-cc:has(.cc-body.open) .cal-cc-hd .cc-flags[data-more]::after{display:none}
+.cal-cc-hd .cc-flags>*{font-size:11px!important;margin-left:0!important;flex-shrink:0}
+.cal-cc-hd .cc-flags sup{font-size:11px!important;vertical-align:baseline;margin-left:1px}
+.cal-cc-hd .cc-num{font-size:12px;min-width:16px;color:#6B6157;cursor:grab}
+.cal-cc-hd .cc-num:active{cursor:grabbing}
+.cal-cc-hd .cc-zone-chip{font-size:11px;padding:1px 6px}
+.cc-zone-chip .zs{display:none}
+.cal-cc-hd .cc-prog{font-size:13px;min-width:28px}
+.cc-prog.p-all{color:#166534}
+.cc-prog.p-some{color:#9A4A07}
+.cc-prog.p-none{color:#6B6157}
+.wb-b{color:#0F5E73}
+.cal-week-label-a,.cal-week-label-b{color:#8F4F1E}
+.cal-wtab{color:#6B6157}
+.cal-wtab.act-a,.cal-wtab.act-b{color:#2A1C0F}
+.cal-expand-all,.cal-li,.cal-day-count{color:#6B6157}
+.cal-toolbar .cal-legend{padding:0;background:none;border:0}
+.week-summary-bar .wsb-l{color:#8F4F1E}
+.week-summary-bar .wsb-n{color:#6B6157}
+body.dark .week-summary-bar .wsb-l{color:#E8B98A}
+body.dark .week-summary-bar .wsb-n{color:#C4B8A6}
+body.dark .cal-cc-hd .cc-name{color:#F0E8DA}
+body.dark .cal-cc-hd .cc-num{color:#C4B8A6}
+body.dark .cc-prog.p-all{color:#86EFAC}
+body.dark .cc-prog.p-some{color:#FCD34D}
+body.dark .cc-prog.p-none{color:#C4B8A6}
+body.dark .cal-wtab:not(.act-ab):not(.act-a):not(.act-b),body.dark .cal-expand-all{background:#2B2013;border-color:#5A4630;color:#E8DCC8}
+body.dark .cal-li,body.dark .cal-day-count{color:#C4B8A6}
+body.dark #cal-srch{background:#2B2013!important;border-color:#5A4630!important;color:#F0E8DA!important}
+
+/* — phone: one column that really is as wide as the phone (the inline
+     min-width:700px made it scroll sideways there too) — */
+@media (max-width:768px){
+  #cal-inner{min-width:0!important}
+  .cal-grid{grid-template-columns:minmax(0,1fr)!important}
+}
+
+/* — desktop: less header, rows sized by _calFit() — */
+@media (min-width:769px){
+  #pcalendar .cal-toolbar{padding:8px 14px;gap:6px 16px}
+  #pcalendar .cal-toolbar .cal-legend{flex:1 1 auto;justify-content:center;gap:4px 14px}
+  #pcalendar .cal-wtab{padding:5px 14px}
+
+  .cal-week-head{display:flex;align-items:center;flex-wrap:wrap;gap:0 18px;border-bottom:1px solid var(--border);padding-right:14px;min-height:36px;box-sizing:border-box}
+  .cal-week-head-a{background:#F8ECE1;border-left:4px solid #C67731}
+  .cal-week-head-b{background:#FAF3ED;border-left:4px solid #DDA675}
+  .cal-week-head .cal-week-label{background:none;border:0;padding:5px 12px;flex:0 0 auto}
+  .cal-week-head .week-summary-bar{background:none;border:0;padding:4px 0;flex:1 1 auto;gap:4px 14px}
+  body.dark .cal-week-head-a,body.dark .cal-week-head-b{background:#2B2013}
+
+  #cal-inner .cal-day-col{min-height:0}
+  #cal-inner .cal-day-head{padding:4px 8px;gap:8px;min-height:36px;box-sizing:border-box}
+  #cal-inner .cal-day-head-text{display:flex;align-items:baseline;justify-content:center;flex-wrap:wrap;gap:0 10px}
+  #cal-inner .cal-day-count{margin-top:0}
+  #cal-inner .cal-day-stats{margin-top:0!important;font-size:12px!important;white-space:nowrap}
+  #cal-inner .day-map-btn{padding:3px 8px}
+
+  /* --cal-row is set by _calFit(); the text follows the row */
+  #cal-inner{--cal-row:32px;--cal-fs:clamp(14px,calc(var(--cal-row)*.5),16px);--cal-fs2:clamp(11px,calc(var(--cal-row)*.39),13px)}
+  #pcalendar>.card{margin-bottom:0}
+  #cal-inner .cal-cc{margin:4px 3px 0}
+  #cal-inner .cal-cc:last-child{margin-bottom:4px}
+  #cal-inner .cal-cc-hd{box-sizing:border-box;min-height:var(--cal-row);padding:0 6px;gap:4px}
+  #cal-inner .cal-cc-hd .cc-name{min-width:6.5em}
+  #cal-inner .cc-name{font-size:var(--cal-fs);line-height:1.2}
+  #cal-inner .cc-num{font-size:calc(var(--cal-fs2) + 1px);min-width:14px}
+  #cal-inner .cc-zone-chip,#cal-inner .cal-cc-hd .wb-ab{font-size:var(--cal-fs2)}
+  #cal-inner .cal-cc-hd .cc-flags{height:calc(var(--cal-fs2)*1.6 + 5px)}
+  #cal-inner .cal-cc:has(.cc-body.open) .cal-cc-hd .cc-flags{height:auto}
+  #cal-inner .cal-cc-hd .cc-flags>*,#cal-inner .cal-cc-hd .cc-flags sup{font-size:var(--cal-fs2)!important}
+  #cal-inner .cc-prog{font-size:calc(var(--cal-fs) - 1px)}
+
+  /* zone: short label unless the column is wide; a dot when it is tight */
+  /* the expand arrow costs 14 px a row: shown only when the column is wide */
+  #cal-inner:not(.cal-wide) .cal-cc-hd .chevron{display:none}
+  #cal-inner:not(.cal-wide) .cc-zone-chip .zl{display:none}
+  #cal-inner:not(.cal-wide) .cc-zone-chip .zs{display:inline}
+  #cal-inner.cal-tight:not(.cal-two) .cc-zone-chip{width:10px;height:10px;padding:0;border-radius:50%;background-color:currentColor!important}
+  #cal-inner.cal-tight:not(.cal-two) .cc-zone-chip .zl,#cal-inner.cal-tight:not(.cal-two) .cc-zone-chip .zs{display:none}
+  #cal-inner.cal-tight .cal-cc-hd .cc-name{min-width:5em}
+  /* in a tight column the width is the limit, not the height: the name stops at 14 px */
+  #cal-inner.cal-tight{--cal-fs:clamp(13px,calc(var(--cal-row)*.5),14px);--cal-fs2:11px}
+  #cal-inner.cal-xtight .cal-cc-hd .cc-name{min-width:4em}
+
+  /* while _calFit() measures, opened cards do not count */
+  #cal-inner.cal-measuring .cc-body{display:none!important}
+  #cal-inner.cal-measuring .cal-cc .cal-cc-hd .cc-flags{height:calc(var(--cal-fs2)*1.6 + 5px)!important;overflow:hidden!important;padding:0!important}
+}
+</style>
+<style id="v1100-style">
+/* ═══ v1.10.0 — this week / today · overloaded day · collapsible sidebar ·
+       two-line rows ═══════════════════════════════════════════════════════ */
+
+/* 1 · this week, today (Schedule A/B) */
+.cal-now,.cal-next{display:inline-block;margin-left:6px;border-radius:999px;font-size:12px;letter-spacing:.2px;vertical-align:middle;white-space:nowrap}
+.cal-now{background:#17788E;color:#FFFFFF;padding:2px 11px;font-weight:700}
+.cal-next{border:1px solid #C9B8A0;color:#6B6157;padding:1px 10px;font-weight:600;background:rgba(255,255,255,.55)}
+.cal-today-tag{display:inline-block;margin-right:6px;background:#17788E;color:#FFFFFF;border-radius:999px;padding:0 8px;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;vertical-align:middle;line-height:1.6}
+.cal-day-col.is-today{background:rgba(23,120,142,.045)}
+.cal-day-col.is-today>.cal-day-head{background:#E1F1F4;box-shadow:inset 0 3px 0 #17788E}
+.cal-day-col.is-today .cal-day-name{color:#0F5E73}
+.cal-day-col.is-today .cal-day-stats{color:#0F5E73!important}
+body.dark .cal-next{border-color:#5A4630;color:#C4B8A6;background:none}
+/* a narrow column shows the count as a small badge, without the word */
+@media (min-width:769px){
+  #cal-inner:not(.cal-wide) .cal-day-cw{display:none}
+  #cal-inner:not(.cal-wide) .cal-day-count{background:rgba(42,28,15,.07);border-radius:999px;padding:0 7px;font-weight:700;line-height:1.55}
+  body.dark #cal-inner:not(.cal-wide) .cal-day-count{background:rgba(255,255,255,.1)}
+}
+body.dark .cal-day-col.is-today>.cal-day-head{background:#14313A;box-shadow:inset 0 3px 0 #1C8FA8}
+body.dark .cal-day-col.is-today .cal-day-name{color:#7FD3E6}
+body.dark .cal-day-col.is-today .cal-day-stats{color:#7FD3E6!important}
+
+/* 2 · overloaded day */
+#cal-inner .cal-day-stats.day-over{color:#B42318!important}
+#cal-inner .cal-day-stats.day-near{color:#9A4A07!important}
+#cal-inner .cal-day-head.day-over{border-bottom-color:#DC2626}
+.week-summary-bar .wsb-over{color:#B42318;font-weight:700}
+body.dark #cal-inner .cal-day-stats.day-over{color:#FCA5A5!important}
+body.dark #cal-inner .cal-day-stats.day-near{color:#FCD34D!important}
+body.dark .week-summary-bar .wsb-over{color:#FCA5A5}
+.cal-limit{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:#6B6157;white-space:nowrap;margin-right:14px;padding-right:14px;border-right:1px solid var(--border)}
+.cal-limit input{width:44px;text-align:center;font:600 14px 'Source Sans 3',sans-serif;padding:4px;border:1.5px solid var(--border);border-radius:6px;background:#FFFFFF;color:#2A1C0F}
+body.dark .cal-limit{color:#C4B8A6}
+body.dark .cal-limit input{background:#2B2013;border-color:#5A4630;color:#F0E8DA}
+
+/* 3 · collapsible sidebar */
+#rail .r-ic{flex:0 0 auto;min-width:18px;text-align:center}
+#rail .r-tx{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rail #rail-toggle{margin-top:auto;color:#6B6157}
+#rail #rail-toggle+.r-foot{margin-top:6px}
+body.dark #rail #rail-toggle{color:#C4B8A6}
+@media(min-width:900px){
+  body.rail-on.rail-mini #rail{width:56px}
+  body.rail-on.rail-mini{padding-left:76px}
+  body.rail-mini #rail .r-tx{display:none}
+  body.rail-mini #rail button{justify-content:center;gap:0;margin:1px 7px;width:calc(100% - 14px);padding:8px 0}
+  body.rail-mini #rail .r-ic{font-size:16px}
+  body.rail-mini #rail .r-logo{padding:0 0 10px;justify-content:center;font-size:0}
+  body.rail-mini #rail .r-logo .aspen-logo-full>*:not(svg){display:none}
+  body.rail-mini #rail .r-sec{font-size:0;height:0;padding:0;margin:8px 12px 6px;border-top:1px solid var(--border);overflow:hidden}
+  body.rail-mini #rail .r-foot{margin-left:7px;margin-right:7px;padding:7px 0;justify-content:center}
+  body.rail-mini #rail .r-foot>span:not(.r-av){display:none}
+}
+
+/* 4 · two-line rows (#cal-inner.cal-two, set by _calFit() when they fit).
+   No extra markup: the row wraps, `order` puts number · name · counter on the
+   first line, a zero-height ::after is the line break and ::before the indent
+   of the second line, where zone · A+B · flags go. */
+@media (min-width:769px){
+  /* every row the same height whether or not it has a second line: 52 px holds both */
+  #cal-inner.cal-two{--cal-fs2:12px}
+  #cal-inner.cal-two .cal-cc-hd{flex-wrap:wrap;align-content:center;row-gap:0;padding:3px 8px}
+  #cal-inner.cal-two .cal-cc-hd .cc-num{order:1}
+  #cal-inner.cal-two .cal-cc-hd .cc-name{order:2;flex:1 1 0;min-width:0;line-height:1.3}
+  #cal-inner.cal-two .cal-cc-hd .cc-prog{order:3}
+  #cal-inner.cal-two .cal-cc-hd::after{content:"";order:4;flex:0 0 100%;height:0}
+  #cal-inner.cal-two .cal-cc-hd::before{content:"";order:5;flex:0 0 14px;height:0}
+  #cal-inner.cal-two .cal-cc-hd .cc-zone-chip{order:6}
+  #cal-inner.cal-two .cal-cc-hd .wb-ab{order:7}
+  #cal-inner.cal-two .cal-cc-hd .cc-flags{order:8;flex:1 1 0;max-width:none!important;height:22px}
+  #cal-inner.cal-two .cc-zone-chip .zl{display:inline}
+  #cal-inner.cal-two .cc-zone-chip .zs{display:none}
+}
+</style>
+<style id="v1110-style">
+/* ═══ v1.11.0 — the band on top · Schedule filters ═════════════════════ */
+
+/* A · the band: 98 → 58 px with the sidebar, and never wider than the window.
+   Measured in 1.10.0: header 58 + water line 40; at 1280 px the header needed
+   ~1,330 px, so "Route sheets" wrapped, the title was cut and every tab
+   scrolled 29 px sideways (309 px at 1000). Nothing in it was allowed to shrink. */
+.ops-waterline{height:14px}
+@media(min-width:900px){
+  body.rail-on .header{padding:6px 18px;min-height:44px}
+  body.rail-on .header-primary{flex:0 0 auto}
+  body.rail-on .header-secondary{flex:1 1 0;min-width:0;justify-content:flex-end}
+  body.rail-on .header-secondary>*{flex:0 0 auto}
+  body.rail-on #qsel{height:32px;padding-top:0;padding-bottom:0}
+  body.rail-on #u-chip{padding-top:1px;padding-bottom:1px}
+  body.rail-on #ctx-actions button{white-space:nowrap}
+  /* last resort, whatever the texts say: these three give way before the page does */
+  body.rail-on .header-secondary>#crumb{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  body.rail-on .header-secondary>#save-live,
+  body.rail-on .header-secondary>#cloud-ind{flex:0 10 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+/* As the window narrows, drop what is said somewhere else — in this order.
+   Widths are for the sidebar open; collapsed it frees 128 px, so each step
+   comes 128 px later.
+   1 · the title keeps only the tab name */
+@media(min-width:900px) and (max-width:1499px){ body.rail-on:not(.rail-mini) #crumb .cr-p,body.rail-on:not(.rail-mini) #crumb .cr-s{display:none} }
+@media(min-width:900px) and (max-width:1371px){ body.rail-on.rail-mini #crumb .cr-p,body.rail-on.rail-mini #crumb .cr-s{display:none} }
+/* 2 · "Synced · 11:00" becomes its green dot: the pill beside it already says
+       "Saved · 11:00". Only while it is green — any other state keeps its words. */
+@media(min-width:900px) and (max-width:1319px){ body.rail-on:not(.rail-mini) #cloud-ind:has(.cdot.g)>span:not(.cdot){display:none} }
+@media(min-width:900px) and (max-width:1191px){ body.rail-on.rail-mini #cloud-ind:has(.cdot.g)>span:not(.cdot){display:none} }
+/* 3 · the title goes: the sidebar already marks the tab */
+@media(min-width:900px) and (max-width:1179px){ body.rail-on:not(.rail-mini) #crumb{display:none} }
+@media(min-width:900px) and (max-width:1051px){ body.rail-on.rail-mini #crumb{display:none} }
+/* 4 · the narrowest (half a 1920 screen is 960): the user chip keeps its initial —
+       the name is on the sidebar card — and the "Saved" pill gives way to the dot */
+@media(min-width:900px) and (max-width:1039px){
+  body.rail-on:not(.rail-mini) #u-chip>span:not(.uav){display:none}
+  body.rail-on:not(.rail-mini) #u-chip{padding:1px 4px}
+  body.rail-on:not(.rail-mini) .header-secondary:has(#cloud-ind .cdot)>#save-live{display:none}
+}
+@media(min-width:900px) and (max-width:911px){
+  body.rail-on.rail-mini #u-chip>span:not(.uav){display:none}
+  body.rail-on.rail-mini #u-chip{padding:1px 4px}
+  body.rail-on.rail-mini .header-secondary:has(#cloud-ind .cdot)>#save-live{display:none}
+}
+/* the initial in the user chip was white on #1C8FA8 in the dark theme: 3.8:1 */
+body.dark #u-chip .uav{background:#17788E}
+
+/* B · Schedule filters */
+.cal-fsel{height:32px;max-width:172px;font:600 13px 'Source Sans 3',sans-serif;padding:0 6px;border:1px solid var(--border);border-radius:7px;background:#FFFFFF;color:var(--text);cursor:pointer}
+.cal-fsel.on{border-color:#17788E;background:#E1F1F4;color:#0F5E73;font-weight:700;box-shadow:inset 0 0 0 1px #17788E}
+.cal-fclear{display:none;height:28px;border:0;border-radius:999px;background:#17788E;color:#FFFFFF;font:700 12.5px 'Source Sans 3',sans-serif;padding:0 11px;cursor:pointer;white-space:nowrap}
+.cal-fclear.on{display:inline-block}
+.cal-fclear:hover{background:#136579}
+body.dark .cal-fsel{background:#2B2013;border-color:#5A4630;color:#F0E8DA}
+body.dark .cal-fsel.on{background:#14313A;border-color:#1C8FA8;color:#9FE0EE;box-shadow:inset 0 0 0 1px #1C8FA8}
+@media(max-width:768px){
+  .cal-fsel{flex:1 1 120px;min-width:0;max-width:none;height:38px;font-size:14px}
+  .cal-fclear{height:34px;font-size:13.5px}
+}
+</style>
+<style id="v1120-style">
+/* ═══ v1.12.0 — Schedule A/B: clean rows · full screen ═════════════════
+   The name was 14 px because the row carried six things in 334 px and both
+   weeks share 958 px of height. Clean rows drop what does not need attention;
+   full screen drops what surrounds the table. */
+
+/* toolbar buttons */
+.cal-tbtn{height:32px;border:1px solid var(--border);border-radius:7px;background:#FFFFFF;color:var(--text);font:600 13px 'Source Sans 3',sans-serif;padding:0 10px;cursor:pointer;white-space:nowrap}
+.cal-tbtn[aria-pressed="true"]{border-color:#17788E;background:#E1F1F4;color:#0F5E73;font-weight:700;box-shadow:inset 0 0 0 1px #17788E}
+.cal-tbtn.cal-tbtn-ic{display:inline-flex;align-items:center;justify-content:center;padding:0 9px}
+/* when the toolbar would wrap only because of the legend's words (Spanish at 1920 px),
+   the legend keeps its dots and the words go to their tooltips — see _calFit() */
+@media (min-width:769px){
+  .cal-toolbar.cal-tb-compact .cal-legend{gap:9px}
+  .cal-toolbar.cal-tb-compact .cal-legend .cal-li{font-size:0;gap:0}
+}
+body.dark .cal-tbtn{background:#2B2013;border-color:#5A4630;color:#F0E8DA}
+body.dark .cal-tbtn[aria-pressed="true"]{background:#14313A;border-color:#1C8FA8;color:#9FE0EE;box-shadow:inset 0 0 0 1px #1C8FA8}
+@media (max-width:768px){ #cal-rows-btn,#cal-wall-btn{display:none!important} }
+
+/* A · clean rows — single-line rows on a desktop. The two-line rows of the
+   one-week view already show everything at 16 px and are left alone. */
+@media (min-width:769px){
+  #cal-inner.cal-clean:not(.cal-two){--cal-fs:clamp(15px,calc(var(--cal-row)*.565),19px)}
+  #cal-inner.cal-clean.cal-tight:not(.cal-two){--cal-fs:clamp(14px,calc(var(--cal-row)*.5),16px)}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc-hd .cc-name{font-weight:600}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc-hd .cc-prog{font-size:14px}
+  /* a closed card: zone as a dot in its colour, no A+B, only the red flags */
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-zone-chip{width:11px;height:11px;min-width:11px;flex:0 0 11px;padding:0;border-radius:50%}
+  body:not(.dark) #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-zone-chip{background-color:currentColor!important}
+  /* dark theme: the chip's own tints are all near-white, so the dots would look alike;
+     a mid-tone of the zone's colour keeps them apart (a browser without color-mix keeps the tint) */
+  body.dark #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-zone-chip{background-color:color-mix(in srgb,currentColor 55%,#FFFFFF)!important}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-zone-chip .zl,
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-zone-chip .zs{display:none}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .wb-ab{display:none}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags>*{display:none}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags:not(.cc-flags-none)>.cc-wc-flag.overdue,
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags:not(.cc-flags-none)>.cc-retention-flag,
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags:not(.cc-flags-none)>.cc-chem-flag,
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags:not(.cc-flags-none)>.cc-rem-flag.overdue{display:inline-flex}
+  #cal-inner.cal-clean:not(.cal-two) .cal-cc:not(:has(.cc-body.open)) .cal-cc-hd .cc-flags:not(:has(>.cc-wc-flag.overdue,>.cc-retention-flag,>.cc-chem-flag,>.cc-rem-flag.overdue)){display:none}
+}
+
+/* B · full screen — only the table. Desktop, admin or organizer. */
+#cal-wall-bar{display:none;position:fixed;top:8px;right:14px;z-index:900;gap:6px;align-items:center}
+#cal-wall-filter{background:#FFFFFF;border:1.5px solid #17788E;color:#0F5E73;border-radius:999px;font:700 12.5px 'Source Sans 3',sans-serif;padding:3px 10px;white-space:nowrap}
+#cal-wall-filter:empty{display:none}
+#cal-wall-exit{background:#17788E;color:#FFFFFF;border:0;border-radius:999px;font:700 12.5px 'Source Sans 3',sans-serif;padding:5px 12px;cursor:pointer;white-space:nowrap}
+#cal-wall-exit:hover{background:#136579}
+body.dark #cal-wall-filter{background:#14313A;border-color:#1C8FA8;color:#9FE0EE}
+@media (min-width:769px){
+  body.cal-wall:not(.role-tech):not(.role-none) #rail,
+  body.cal-wall:not(.role-tech):not(.role-none) .header,
+  body.cal-wall:not(.role-tech):not(.role-none) .ops-waterline,
+  body.cal-wall:not(.role-tech):not(.role-none) .cal-toolbar{display:none!important}
+  body.cal-wall:not(.role-tech):not(.role-none).rail-on{padding-left:0!important}
+  body.cal-wall:not(.role-tech):not(.role-none) #cal-wall-bar{display:flex}
+  /* the first week's totals keep clear of the floating bar */
+  body.cal-wall:not(.role-tech):not(.role-none) #cal-inner .cal-week-section:first-child .cal-week-head{padding-right:var(--wall-pad,210px)}
+}
+@media print{ #cal-wall-bar{display:none!important} }
+</style>
 <button class="switch-user-btn" id="switch-user-btn" onclick="switchUser()">👤 <span id="switch-user-label">Cambiar usuario</span></button>
 
 <!-- ─── Tech view (only visible when role=tech) ───────────────────────────── -->
@@ -2358,6 +2679,7 @@ body.dark .late-admin.quiet{background:#22201D;border-color:#3A352F}
 <div id="exec-report"></div>
 <!-- #10 — TV mode -->
 <div id="tv-ov" onclick="closeTvMode()"></div>
+<div id="cal-wall-bar"><span id="cal-wall-filter"></span><button type="button" id="cal-wall-exit" onclick="calWallExit()">✕ Exit full screen</button></div>
 <!-- #12 — Signature pad -->
 <div id="sig-ov">
   <div id="sig-card">
@@ -2401,6 +2723,7 @@ body.dark .late-admin.quiet{background:#22201D;border-color:#3A352F}
     <div class="kr"><kbd>N</kbd> Nuevo cliente</div>
     <div class="kr"><kbd>W</kbd> Water Change</div>
     <div class="kr"><kbd>D</kbd> Modo oscuro</div>
+    <div class="kr"><kbd>F</kbd> <span data-i18n-es="Agenda a pantalla completa" data-i18n-en="Schedule in full screen">Agenda a pantalla completa</span></div>
     <div class="kr"><kbd>1</kbd>–<kbd>7</kbd> Pestañas</div>
     <div class="kr"><kbd>Esc</kbd> Cerrar paneles</div>
     <div class="kr"><kbd>?</kbd> Esta ayuda</div>
@@ -2527,20 +2850,27 @@ body.dark .late-admin.quiet{background:#22201D;border-color:#3A352F}
           <button class="cal-wtab" id="wtab-b" onclick="setWeek('B')">Solo Semana B</button>
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <span id="cal-q-label" style="font-size:15px;font-weight:600;color:var(--brand)"></span>
-        <input type="text" id="cal-srch" placeholder="Buscar cliente..." oninput="rcal()" style="font-size:14px;padding:5px 9px;border:1px solid var(--border);border-radius:7px;background:#FFFFFF;color:var(--text);width:145px;font-family:inherit">
-        <button class="cal-expand-all" id="exp-btn" onclick="toggleAll()">Expandir todos</button>
+      <!-- v1.9.9 — the legend lives in the toolbar row (it was a row of its own) and lost
+           "A = week A only" / "B = week B only": a row only carries a week badge when the
+           client comes every week. -->
+      <div class="cal-legend">
+        <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#16A34A;border:1.5px solid #166534;display:inline-block"></span>Visitado</span>
+        <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#FFFFFF;border:1.5px solid #F59E0B;display:inline-block"></span>Pendiente</span>
+        <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#FCA5A5;border:1.5px solid #EF4444;display:inline-block"></span>No visitado</span>
+        <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#DDA675;border:1.5px solid #D48F53;display:inline-block"></span>Visita técnica</span>
+        <span class="cal-li"><span class="wb-ab">A+B</span>Semanal</span>
       </div>
-    </div>
-    <div class="cal-legend">
-      <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#16A34A;border:1.5px solid #166534;display:inline-block"></span>Visitado</span>
-      <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#FFFFFF;border:1.5px solid #F59E0B;display:inline-block"></span>Pendiente</span>
-      <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#FCA5A5;border:1.5px solid #EF4444;display:inline-block"></span>No visitado</span>
-      <span class="cal-li"><span style="width:9px;height:9px;border-radius:50%;background:#DDA675;border:1.5px solid #D48F53;display:inline-block"></span>Visita técnica</span>
-      <span class="cal-li"><span class="wb-a">A</span>Solo semana A</span>
-      <span class="cal-li"><span class="wb-b">B</span>Solo semana B</span>
-      <span class="cal-li"><span class="wb-ab">A+B</span>Semanal</span>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label class="cal-limit" id="cal-limit-wrap"><span id="cal-limit-lbl">Day limit</span><input id="cal-day-limit" type="text" inputmode="decimal" maxlength="4" autocomplete="off" onchange="setDayLimit(this.value)" onkeydown="if(event.key==='Enter')this.blur()"><span>h</span></label>
+        <span id="cal-q-label" style="font-size:15px;font-weight:600;color:var(--brand)"></span>
+        <select id="cal-zone" class="cal-fsel" onchange="setCalFilter('zone',this.value)" aria-label="Zone"><option value="">All zones</option></select>
+        <select id="cal-tech" class="cal-fsel" onchange="setCalFilter('tech',this.value)" aria-label="Technician"><option value="">All technicians</option></select>
+        <input type="text" id="cal-srch" placeholder="Buscar cliente..." oninput="rcal()" style="font-size:14px;padding:5px 9px;border:1px solid var(--border);border-radius:7px;background:#FFFFFF;color:var(--text);width:145px;font-family:inherit">
+        <button type="button" id="cal-fclear" class="cal-fclear" onclick="clearCalFilter()"></button>
+        <button class="cal-expand-all" id="exp-btn" onclick="toggleAll()">Expandir todos</button>
+        <button type="button" class="cal-tbtn" id="cal-rows-btn" aria-pressed="false" onclick="toggleCalRows()">Detail</button>
+        <button type="button" class="cal-tbtn cal-tbtn-ic" id="cal-wall-btn" onclick="calWallToggle()" title="Full screen (F)" aria-label="Full screen (F)"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5V1h4M9 1h4v4M13 9v4H9M5 13H1V9"/></svg></button>
+      </div>
     </div>
     <!-- v1.8.2 — aviso de render fallido (oculto salvo que la agenda no se pueda construir) -->
     <div id="cal-render-warn" style="display:none;align-items:flex-start;gap:8px;padding:9px 16px;background:#FEF3C7;border-bottom:1px solid #FDE68A;color:#92400E;font-size:13px;line-height:1.45"></div>
@@ -3662,7 +3992,7 @@ function rebuildUI(){
   const calLeg=document.querySelector('.cal-legend');
   if(calLeg){
     const spans=calLeg.querySelectorAll('.cal-li');
-    const legKeys=['visitedCal','pendingCal','notVisitedCal','techVisitCal','onlyWeekA','onlyWeekB','weeklyAB'];
+    const legKeys=['visitedCal','pendingCal','notVisitedCal','techVisitCal','weeklyAB'];   // v1.9.9
     spans.forEach((s,i)=>{
       const badge=s.querySelector('span');
       if(badge&&legKeys[i]){s.lastChild.textContent=t(legKeys[i]);}
@@ -4466,6 +4796,7 @@ function st(tab,el){
     }
     tab = 'visits';
   }
+  if(tab!=='calendar'){ try{ calWallExit(); }catch(e){ dbgWarn('caught:',e); } }   // v1.12.0
   ctab=tab;
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));el.classList.add('active');
   ['dash','clients','calendar','billing','visits','summary','wctab'].forEach(p=>document.getElementById('p'+p).classList.toggle('hidden',p!==tab));
@@ -6209,13 +6540,23 @@ const SL_ZIP_ZONES={"63101":"City","63102":"City","63103":"City","63104":"City",
 // #8 (Jul 2026): same zone palette as TECH-TICKETS ZONE_COLORS — both apps
 // now speak the same visual language for zones.
 const SL_ZONE_COLORS={"City":{"bg":"#E6F1FB","text":"#0C447C"},"West":{"bg":"#EAF3DE","text":"#27500A"},"North":{"bg":"#FAEEDA","text":"#633806"},"44 West":{"bg":"#FAECE7","text":"#712B13"},"St. Charles":{"bg":"#EEEDFE","text":"#3C3489"},"55 South":{"bg":"#FBEAF0","text":"#72243E"},"21/30":{"bg":"#E1F5EE","text":"#085041"},"Route 3 (Illinois)":{"bg":"#F1EFE8","text":"#2C2C2A"},"55 North (Illinois)":{"bg":"#E1F5EE","text":"#085041"},"64 East (Illinois)":{"bg":"#FCEBEB","text":"#791F1F"}};
-function _clientZoneChip(c){
+/* v1.9.9 — a Schedule column is about 330 px on a 1920 screen. "64 East
+   (Illinois)" took 90 of them. The chip carries both labels; CSS shows the
+   full one when the column is wide (#cal-inner.cal-wide, set by _calFit),
+   the short one otherwise. The tooltip always names the zone in full. */
+const SL_ZONE_SHORT={"St. Charles":"St.Chas","55 South":"55 S","44 West":"44 W","Route 3 (Illinois)":"IL 3","55 North (Illinois)":"IL 55N","64 East (Illinois)":"IL 64E"};
+// v1.11.0 — the zone on its own, so the Schedule can filter by it.
+function _clientZone(c){
   if(!c||!c.addr)return'';
   const zip=(typeof _extractZip==='function')?_extractZip(c.addr):'';
-  const zone=zip?(SL_ZIP_ZONES[zip]||''):'';
+  return zip?(SL_ZIP_ZONES[zip]||''):'';
+}
+function _clientZoneChip(c){
+  const zone=_clientZone(c);
   if(!zone)return'';
   const zc=SL_ZONE_COLORS[zone]||{bg:'#EEE',text:'#555'};
-  return `<span class="cc-zone-chip" style="background:${zc.bg};color:${zc.text}" title="${esc(LANG==='es'?'Zona — misma tabla que TECH-TICKETS':'Zone — same table as TECH-TICKETS')}">${esc(zone)}</span>`;
+  const tip=zone+' — '+(LANG==='es'?'zona, misma tabla que TECH-TICKETS':'zone, same table as TECH-TICKETS');
+  return `<span class="cc-zone-chip" style="background:${zc.bg};color:${zc.text}" title="${esc(tip)}"><span class="zl">${esc(zone)}</span><span class="zs">${esc(SL_ZONE_SHORT[zone]||zone)}</span></span>`;
 }
 
 const SL_ZIP_CITIES={"63114":"Overland","63031":"Florissant","63135":"Ferguson","63123":"Affton","63129":"Oakville","63010":"Arnold","63005":"Chesterfield","63011":"Ballwin","63301":"St. Charles","63376":"St. Peters","63366":"O'Fallon","63385":"Wentzville","63122":"Kirkwood","63119":"Webster Groves","63126":"Crestwood","63128":"Concord","63125":"Mehlville","62221":"Belleville","62220":"Belleville","62223":"Belleville","62226":"Belleville","62208":"Fairview Heights","63108":"St. Louis","63130":"University City","63131":"Town and Country","63132":"Olivette","63141":"Creve Coeur","63146":"Maryland Heights","63303":"St. Charles","63304":"St. Charles","63368":"O'Fallon","63367":"Lake St. Louis"};
@@ -8294,6 +8635,7 @@ function toggleAll(){
   allExp=!allExp;
   document.querySelectorAll('.cc-body').forEach(b=>b.classList.toggle('open',allExp));
   document.querySelectorAll('.chevron').forEach(c=>c.classList.toggle('open',allExp));
+  try{ _calFlagsTidy(document.getElementById('cal-inner')); }catch(e){ dbgWarn('caught:',e); }   // v1.9.9
   document.getElementById('exp-btn').textContent=allExp?t('collapseAll'):t('expandAll');
 }
 function toggleCard(el){
@@ -8302,6 +8644,7 @@ function toggleCard(el){
   const card=el.closest('.cal-cc');
   card.querySelector('.cc-body').classList.toggle('open');
   card.querySelector('.chevron').classList.toggle('open');
+  try{ _calFlagsTidy(document.getElementById('cal-inner')); }catch(e){ dbgWarn('caught:',e); }   // v1.9.9
 }
 
 // Compute the visit dates for client `c` in quarter `q` for week `wt` (A or B).
@@ -8395,18 +8738,21 @@ function buildWeekSection(wt,clients,q){
 
   const section=document.createElement('div');
   section.className='cal-week-section';
-  section.innerHTML=`<div class="cal-week-label ${wClass}">${badge} <strong>${wLabel}</strong> — ${t('clientsThisWeek')}</div>
-    <div id="week-summary-${wt}" class="week-summary-bar" style="display:none"></div>`;
+  // v1.9.9 — title and totals share one row (.cal-week-head) instead of two.
+  section.innerHTML=`<div class="cal-week-head cal-week-head-${wt.toLowerCase()}"><div class="cal-week-label ${wClass}">${badge} <strong>${wLabel}</strong> ${_calWeekWhen(wt,q)||('— '+t('clientsThisWeek'))}</div>
+    <div id="week-summary-${wt}" class="week-summary-bar" style="display:none"></div></div>`;
 
   const grid=document.createElement('div');
   grid.className='cal-grid';
 
   DAYS.forEach((dayKey,di)=>{
     const col=document.createElement('div');col.className='cal-day-col';
+    const _isToday=(()=>{ const n=_calNow(q); return !!(n&&n.wt===wt&&n.dayKey===dayKey); })();   // v1.10.0
+    if(_isToday) col.classList.add('is-today');
     // Use drag-drop aware ordering
     const dayClients=getOrderedClients(weekClients, dayKey, wt);
 
-    col.innerHTML=`<div class="cal-day-head"><div class="cal-day-head-text"><div class="cal-day-name">${getDN()[di]}</div><div class="cal-day-count">${dayClients.length} ${t('clients').toLowerCase()}</div><div class="cal-day-stats" id="day-stats-${wt}-${dayKey}" style="font-size:11px;color:var(--brand);font-weight:600;margin-top:2px;display:none"></div></div><button class="day-map-btn" onclick="openDayMap('${dayKey}','${wt}',event)" title="${LANG==='es'?'Ver ruta en mapa':'View route on map'}">🗺️</button></div>`;
+    col.innerHTML=`<div class="cal-day-head"><div class="cal-day-head-text"><div class="cal-day-name">${_isToday?`<span class="cal-today-tag">${LANG==='es'?'Hoy':'Today'}</span>${getDN()[di].slice(0,3)}`:getDN()[di]}</div><div class="cal-day-count" title="${dayClients.length} ${t('clients').toLowerCase()}">${dayClients.length}<span class="cal-day-cw"> ${t('clients').toLowerCase()}</span></div><div class="cal-day-stats" id="day-stats-${wt}-${dayKey}" style="font-size:11px;color:var(--brand);font-weight:600;margin-top:2px;display:none"></div></div><button class="day-map-btn" onclick="openDayMap('${dayKey}','${wt}',event)" title="${LANG==='es'?'Ver ruta en mapa':'View route on map'}">🗺️</button></div>`;
 
     if(dayClients.length===0){col.innerHTML+=`<div class="cal-empty">${t('noClients')}</div>`;}
     else dayClients.forEach((c,ci)=>{
@@ -8418,7 +8764,8 @@ function buildWeekSection(wt,clients,q){
       // Tombstones (entries with _deleted) are ignored in counts and shown as pending
       const done=dates.filter(d=>vls[d]&&!vls[d]._deleted&&vls[d].status==='done').length;
       const total=dates.length;
-      const progC=total===0?'#AAAAAA':done===total?'#16A34A':done>0?'#F59E0B':'#888888';
+      // v1.9.9 — by class, so both themes get a readable colour (the amber was 1.9:1 on the row)
+      const progCls=total===0?'p-none':done===total?'p-all':done>0?'p-some':'p-none';
       const ordNum=ci+1;
 
       // check tech appointments
@@ -8547,17 +8894,18 @@ function buildWeekSection(wt,clients,q){
       }
       card.innerHTML=`
         <div class="cal-cc-hd ${hdClass}" onclick="toggleCard(this)">
-          <span class="drag-handle" onclick="event.stopPropagation()" title="${t('dragReorder')}">&#8942;</span>
           <span class="chevron">&#9654;</span>
-          <span class="cc-num">${ordNum}</span>
+          <span class="cc-num" title="${t('dragReorder')}">${ordNum}</span>
           <span class="cc-name" title="${esc(c.name)}">${esc(c.name)}</span>
           ${_clientZoneChip(c)}
-          ${wbadge}
+          ${isAB?wbadge:''}
+          <span class="cc-flags">
+          ${wcBadge}${retentionFlag}${_chemAlertBadgeHtml(c.id)}${_reminderBadgeHTML(c)}${(()=>{const pp=_pendingPause(c);return pp?`<span class="cc-pause-pill" title="${esc((LANG==='es'?'Pausa programada: ':'Pause scheduled: ')+pp.date+(pp.reason?' \u00b7 '+pp.reason:''))}">\u23F8 ${pp.days}d</span>`:'';})()}
           ${hasTechAppt?'<span style="font-size:10px;color:#D48F53" title="Visita técnica agendada">&#865021;</span>':''}
           ${noteCount > 0 ? `<span class="cc-day-note-flag" title="${noteCount} ${LANG==='es'?'nota(s) del día':'day note(s)'}">📝${noteCount>1?'<sup style="font-size:8px">'+noteCount+'</sup>':''}</span>` : ''}
           ${techNoteCount > 0 ? `<span class="cc-tech-note-flag" title="${techNoteCount} ${LANG==='es'?'nota(s) del técnico':'tech note(s)'}">✎${techNoteCount>1?'<sup style="font-size:8px">'+techNoteCount+'</sup>':''}</span>` : ''}
-          ${wcBadge}${retentionFlag}${_chemAlertBadgeHtml(c.id)}${_reminderBadgeHTML(c)}${(()=>{const pp=_pendingPause(c);return pp?`<span class="cc-pause-pill" title="${esc((LANG==='es'?'Pausa programada: ':'Pause scheduled: ')+pp.date+(pp.reason?' \u00b7 '+pp.reason:''))}">\u23F8 ${pp.days}d</span>`:'';})()}
-          <span class="cc-prog" style="color:${progC}">${done}/${total}</span>
+          </span>
+          <span class="cc-prog ${progCls}">${done}/${total}</span>
         </div>
         <div class="cc-body">
           ${c.san?`<div class="cc-san">${esc(c.san)}</div>`:''}
@@ -8918,7 +9266,386 @@ function _calRenderOK(){
     _calRenderErrShown=false;
   }catch(e){}
 }
+/* ═══ BLOCK: SCHEDULE FIT (v1.9.9) ═════════════════════════════════════
+   The rows take the height the window has left, so "Week A + B" fits one
+   screen when it can and a single week gets roomier rows and bigger text.
+
+   One number does it: --cal-row on #cal-inner (row height, 26–40 px). The
+   font sizes follow it in CSS. It is found with the real layout: set the
+   tallest row, read how far the page runs past the window, give each row
+   its share less, read again. Opened cards are left out of the measuring
+   (.cal-measuring hides their bodies for the reading only).
+
+   If it cannot fit even at the minimum by more than two rows — a small
+   laptop — rows go to a comfortable size and the page scrolls down. It
+   never scrolls sideways either way. Phones (≤ 768 px, one column) are
+   left alone. ═══════════════════════════════════════════════════════ */
+const CAL_ROW_MIN=26, CAL_ROW_MAX=40, CAL_ROW_DEF=32, CAL_MORE_W=20, CAL_ROW_TWO=52;
+
+/* ═══ BLOCK: SCHEDULE — NOW AND DAY LIMIT (v1.10.0) ═════════════════════
+   _calNow(q): where "now" falls in the Schedule — week letter, weekday and
+   the Monday of this week — or null when the quarter on screen is not the
+   one we are in (then nothing is marked).
+
+   Day limit: one number, in hours, shared by every device through
+   DNOTES._cfg.dayLimit (same store and merge as the photo rule). A day whose
+   total — office prep + driving + service, the figure already shown in its
+   header — goes over it turns red; from 90 % it turns amber. 0 turns it off.
+   The total is the whole day's route, all technicians together. ═══════ */
+function _calNow(q){
+  const now=new Date();
+  if(q!=='Q'+(Math.floor(now.getMonth()/3)+1)+' '+now.getFullYear()) return null;
+  const mon=new Date(now.getFullYear(), now.getMonth(), now.getDate()-((now.getDay()+6)%7));
+  return { wt:abWeek(now), dayKey:({1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri'})[now.getDay()]||'', mon };
+}
+function _calWeekWhen(wt,q){
+  const n=_calNow(q);
+  if(!n) return '';
+  const es=LANG==='es';
+  const mo=d=>d.toLocaleDateString(es?'es':'en-US',{month:'short'}).replace('.','');
+  const rng=m=>{ const f=new Date(m.getFullYear(), m.getMonth(), m.getDate()+4); return mo(m)+' '+m.getDate()+'–'+(f.getMonth()===m.getMonth()?'':mo(f)+' ')+f.getDate(); };
+  if(n.wt===wt) return `<span class="cal-now">${es?'Esta semana':'This week'} · ${rng(n.mon)}</span>`;
+  const nx=new Date(n.mon.getFullYear(), n.mon.getMonth(), n.mon.getDate()+7);
+  if(abWeek(nx)===wt) return `<span class="cal-next">${es?'Próxima semana':'Next week'} · ${rng(nx)}</span>`;
+  return '';
+}
+const CAL_DAY_LIMIT_DEF=10;
+function calDayLimit(){
+  const e=DNOTES && DNOTES._cfg && DNOTES._cfg.dayLimit;
+  const v=e ? Number(e.v) : CAL_DAY_LIMIT_DEF;
+  return (isFinite(v) && v>=0 && v<=24) ? v : CAL_DAY_LIMIT_DEF;
+}
+function setDayLimit(raw){
+  const prev=calDayLimit();
+  const txt=String(raw==null?'':raw).trim().replace(',','.').replace(/[^0-9.]/g,'');
+  const v=txt==='' ? NaN : Number(txt);
+  if(!isFinite(v) || v<0 || v>24){
+    const f=document.getElementById('cal-day-limit'); if(f) f.value=String(prev);
+    showToast(LANG==='es'?'Escribe las horas, de 0 a 24 (0 = sin aviso)':'Type the hours, 0 to 24 (0 = no warning)','warn');
+    return false;
+  }
+  DNOTES._cfg=Object.assign({},DNOTES._cfg||{});
+  DNOTES._cfg.dayLimit={ v:Math.round(v*2)/2, t:Date.now() };
+  saveData();
+  try{ logAudit('dayLimit', String(DNOTES._cfg.dayLimit.v)); }catch(e){ dbgWarn('caught:',e); }
+  rcal();
+  return true;
+}
+// Field and label follow the stored value and the language (not while being typed in).
+function _calLimitSync(){
+  const f=document.getElementById('cal-day-limit'), l=document.getElementById('cal-limit-lbl'), w=document.getElementById('cal-limit-wrap');
+  if(f && document.activeElement!==f) f.value=String(calDayLimit());
+  if(l) l.textContent=LANG==='es'?'Límite por día':'Day limit';
+  if(w) w.title=LANG==='es'?'Un día que pase de estas horas se marca en rojo. Cuenta la ruta que está en pantalla: el día completo con todos los técnicos, o solo la zona o el técnico que filtres. 0 = sin aviso.':'A day over these hours turns red. It counts the route on screen: the whole day with all technicians, or only the zone or technician you filter by. 0 = no warning.';
+}
+// One day's total against the limit: 'over' | 'near' | ''.
+function _calDayLoad(el,totalMin){
+  const head=el.closest('.cal-day-head');
+  el.classList.remove('day-over','day-near');
+  if(head) head.classList.remove('day-over');
+  const lim=calDayLimit();
+  if(!lim || !(totalMin>0)) return '';
+  const es=LANG==='es', limMin=lim*60;
+  if(totalMin>limMin){
+    el.classList.add('day-over');
+    if(head) head.classList.add('day-over');
+    el.insertAdjacentHTML('afterbegin','<span class="day-flag">⚠ </span>');
+    const _who=(typeof calFilterActive==='function'&&calFilterActive())?_calFilterLabel():(es?'ruta completa del día, todos los técnicos':'the whole day\'s route, all technicians');   // v1.11.0
+    el.title=(es?`${_fmtMin(totalMin-limMin)} sobre el límite de ${lim} h (${_who})`:`${_fmtMin(totalMin-limMin)} over the ${lim} h limit (${_who})`)+'\n'+el.title;
+    return 'over';
+  }
+  if(totalMin>=limMin*0.9){
+    el.classList.add('day-near');
+    el.title=(es?`Cerca del límite de ${lim} h`:`Close to the ${lim} h limit`)+'\n'+el.title;
+    return 'near';
+  }
+  return '';
+}
+/* ═══ END BLOCK: SCHEDULE — NOW AND DAY LIMIT ═════════════════════════ */
+/* ═══ BLOCK: SCHEDULE FILTERS (v1.11.0) ═════════════════════════════════
+   Zone = the zone each row already shows (ZIP → SL_ZIP_ZONES).
+   Technician = c.rt ("Assigned technician" in the client form, v1.9.7).
+   One rule for "a technician's route", the one his phone already follows
+   (_myRouteOk): his stops plus the ones that are for everyone (c.rt empty).
+   A filter is a way of looking: it is never stored and never synced, so a
+   forgotten one cannot hide clients after a reload. */
+const CAL_NONE='__none__';
+let calZone='', calTech='';
+function _rtMatch(c,name){ return !(c&&c.rt) || String(c.rt)===String(name); }
+function calFilterActive(){ return !!(calZone||calTech); }
+function _calFilterOk(c){
+  if(calZone){ const z=_clientZone(c); if(calZone===CAL_NONE ? !!z : z!==calZone) return false; }
+  if(calTech){ if(calTech===CAL_NONE ? !!(c&&c.rt) : !_rtMatch(c,calTech)) return false; }
+  return true;
+}
+function _calFilterLabel(){
+  const es=LANG==='es', out=[];
+  if(calTech) out.push(calTech===CAL_NONE?(es?'sin asignar':'not assigned'):(es?'ruta de '+calTech:calTech+"'s route"));
+  if(calZone) out.push(calZone===CAL_NONE?(es?'sin zona':'no zone'):calZone);
+  return out.join(' · ');
+}
+function setCalFilter(kind,value){
+  if(kind==='zone') calZone=String(value||''); else if(kind==='tech') calTech=String(value||'');
+  try{ rcal(); }catch(e){ dbgWarn('caught:',e); }
+}
+function clearCalFilter(){ calZone=''; calTech=''; try{ rcal(); }catch(e){ dbgWarn('caught:',e); } }
+// The technicians to offer: the list, plus anyone a client is still assigned to.
+function _calTechNames(all){
+  const names=TECHS.map(tk=>tk&&tk.name).filter(Boolean).map(String);
+  all.forEach(c=>{ if(c.rt && names.indexOf(String(c.rt))===-1) names.push(String(c.rt)); });
+  return names;
+}
+// A value that stopped existing (a technician removed, a zone left without
+// clients) lets go, so a stale filter never leaves the Schedule empty.
+function _calFilterValidate(all){
+  if(calZone===CAL_NONE){ if(!all.some(c=>!_clientZone(c))) calZone=''; }
+  else if(calZone && !all.some(c=>_clientZone(c)===calZone)) calZone='';
+  if(calTech===CAL_NONE){ if(!all.some(c=>!c.rt)) calTech=''; }
+  else if(calTech && _calTechNames(all).indexOf(calTech)===-1) calTech='';
+}
+// getOrderedClients writes a day's default order the first time it runs, from
+// the list it is handed. Handing it the whole list first means a search or a
+// filter that is already on can never save a partial order.
+function _calPrimeOrder(all){
+  ['A','B'].forEach(wt=>{
+    const wk=all.filter(c=>c.week===wt||c.week==='A&B');
+    DAYS.forEach(dk=>{ try{ getOrderedClients(wk,dk,wt); }catch(e){ dbgWarn('caught:',e); } });
+  });
+}
+function _calFilterSync(all,shown){
+  const zs=document.getElementById('cal-zone'), ts=document.getElementById('cal-tech'), cl=document.getElementById('cal-fclear');
+  if(!zs||!ts) return;
+  const es=LANG==='es', opt=(v,l)=>'<option value="'+esc(v)+'">'+esc(l)+'</option>';
+  const zc={}; let zNone=0;
+  all.forEach(c=>{ const z=_clientZone(c); if(z) zc[z]=(zc[z]||0)+1; else zNone++; });
+  const zOrder=Object.keys(SL_ZONE_COLORS).filter(z=>zc[z]).concat(Object.keys(zc).filter(z=>!SL_ZONE_COLORS[z]).sort());
+  const zHtml=opt('',es?'Todas las zonas':'All zones')+zOrder.map(z=>opt(z,z+' ('+zc[z]+')')).join('')
+    +((zNone||calZone===CAL_NONE)?opt(CAL_NONE,(es?'Sin zona':'No zone')+' ('+zNone+')'):'');
+  const none=all.filter(c=>!c.rt).length;
+  const tHtml=opt('',es?'Todos los técnicos':'All technicians')+_calTechNames(all).map(n=>{
+      const own=all.filter(c=>String(c.rt||'')===n).length;
+      return opt(n, n+' ('+own+(none?' + '+none+(es?' de todos':' shared'):'')+')');
+    }).join('')
+    +((none||calTech===CAL_NONE)?opt(CAL_NONE,(es?'Sin asignar':'Not assigned')+' ('+none+')'):'');
+  // rewrite only when something changed: a snapshot must not close an open list
+  if(zs._h!==zHtml){ zs.innerHTML=zHtml; zs._h=zHtml; }
+  if(ts._h!==tHtml){ ts.innerHTML=tHtml; ts._h=tHtml; }
+  zs.value=calZone; ts.value=calTech;
+  zs.classList.toggle('on',!!calZone); ts.classList.toggle('on',!!calTech);
+  zs.setAttribute('aria-label',es?'Zona':'Zone'); ts.setAttribute('aria-label',es?'Técnico':'Technician');
+  zs.title=es?'Ver solo los clientes de una zona':'Show only the clients of one zone';
+  ts.title=es?'La ruta de un técnico: sus paradas y las que son de todos':'A technician\'s route: his stops and the ones that are for everyone';
+  if(cl){
+    const on=calFilterActive();
+    cl.classList.toggle('on',on);
+    cl.textContent=on?('✕ '+shown+(es?' de ':' of ')+all.length):'';
+    cl.title=es?'Quitar filtros':'Clear filters'; cl.setAttribute('aria-label',cl.title);
+  }
+}
+/* ═══ END BLOCK: SCHEDULE FILTERS ═════════════════════════════════════ */
+/* ═══ BLOCK: SCHEDULE VIEW — CLEAN ROWS AND FULL SCREEN (v1.12.0) ═══════
+   Clean rows: a preference of this device (localStorage), on unless the
+   device chose 'detail'. Never synced.
+   Full screen: a class on <body> for as long as it lasts. Never stored: a
+   reload opens the normal view. It is in-page — it does not ask the browser
+   for its own full screen (F11 still works on top of it). */
+const CAL_ROWS_LS='aspen_cal_rows';       // 'detail' = the full row
+let _calCounts=[0,0,''];                  // shown, all, search text — set by rcal()
+function calRowsClean(){ try{ return localStorage.getItem(CAL_ROWS_LS)!=='detail'; }catch(e){ return true; } }
+function toggleCalRows(){
+  try{ if(calRowsClean()) localStorage.setItem(CAL_ROWS_LS,'detail'); else localStorage.removeItem(CAL_ROWS_LS); }catch(e){ dbgWarn('caught:',e); }
+  try{ rcal(); }catch(e){ dbgWarn('caught:',e); }
+}
+function calWallOn(){ return document.body.classList.contains('cal-wall'); }
+function _calWallAllowed(){
+  return window.innerWidth>768 && (CURRENT_ROLE==='admin'||CURRENT_ROLE==='organizer') && ctab==='calendar' && !PORTAL_TOKEN;
+}
+// Anything on top of the page that Esc should close first.
+function _calAnyOverlayOpen(){
+  if(document.querySelector('.modal-bg.open,.mpop-bg.open,#spotlight-bg.open,#cmdk-ov.open,#lb-ov.open,#bell-panel.open,#kbd-ov.open,#sys-ov.open,#sig-ov.open,#ctx-menu.open,#dq-ov.open,#tr-ov.open,#dc-ov.open,#hd-more-menu.open,#tv-ov.open,#visit-report-modal.active,#client-report-modal.active')) return true;
+  return document.body.classList.contains('drawer-open');
+}
+function calWallToggle(fromKey){
+  if(calWallOn()){ calWallExit(); return; }
+  if(!_calWallAllowed()) return;
+  if(fromKey && _calAnyOverlayOpen()) return;
+  document.body.classList.add('cal-wall');
+  try{ _calWallSync(); _calFit(); }catch(e){ dbgWarn('caught:',e); }
+}
+function calWallExit(){
+  if(!calWallOn()) return;
+  document.body.classList.remove('cal-wall');
+  try{ _calWallSync(); _calFit(); }catch(e){ dbgWarn('caught:',e); }
+}
+// The floating bar: the way out, and the filter or search the hidden toolbar
+// would otherwise be the only place to show.
+function _calWallSync(){
+  const bar=document.getElementById('cal-wall-bar'), fl=document.getElementById('cal-wall-filter'), ex=document.getElementById('cal-wall-exit'), inner=document.getElementById('cal-inner');
+  if(!bar||!fl||!ex) return;
+  const es=LANG==='es';
+  ex.textContent=es?'✕ Salir de pantalla completa':'✕ Exit full screen';
+  ex.title=es?'Esc o F':'Esc or F';
+  const parts=[];
+  if(calFilterActive()) parts.push(_calFilterLabel());
+  if(_calCounts[2]) parts.push('“'+_calCounts[2]+'”');
+  fl.textContent=parts.length ? parts.join(' · ')+' · '+_calCounts[0]+(es?' de ':' of ')+_calCounts[1] : '';
+  if(inner){
+    if(calWallOn()) inner.style.setProperty('--wall-pad', Math.round(bar.getBoundingClientRect().width+26)+'px');
+    else inner.style.removeProperty('--wall-pad');
+  }
+}
+function _calViewSync(){
+  const inner=document.getElementById('cal-inner'), btn=document.getElementById('cal-rows-btn'), wb=document.getElementById('cal-wall-btn');
+  const es=LANG==='es', clean=calRowsClean();
+  if(inner) inner.classList.toggle('cal-clean', clean);
+  if(btn){
+    btn.setAttribute('aria-pressed', clean?'false':'true');
+    btn.textContent=es?'Detalle':'Detail';
+    btn.title=es?'La fila completa: nombre de la zona, A+B y todas las insignias':'The full row: zone name, A+B and every flag';
+  }
+  if(wb){ wb.title=es?'Pantalla completa (F)':'Full screen (F)'; wb.setAttribute('aria-label', wb.title); }
+  document.querySelectorAll('.cal-toolbar .cal-legend .cal-li').forEach(li=>{ const tx=li.textContent.replace(/\s+/g,' ').trim(); if(li.title!==tx) li.title=tx; });
+  if(calWallOn() && !_calWallAllowed()) document.body.classList.remove('cal-wall');
+}
+// Esc leaves full screen — unless something is open on top, which Esc closes
+// first. Capture phase: it has to look before the other handlers close it.
+document.addEventListener('keydown', e=>{
+  try{ if(e.key==='Escape' && calWallOn() && !_calAnyOverlayOpen()) calWallExit(); }catch(err){ dbgWarn('kbd wall', err); }
+}, true);
+window.addEventListener('resize', ()=>{ try{ if(calWallOn() && window.innerWidth<=768) calWallExit(); }catch(e){ dbgWarn('caught:',e); } });
+/* ═══ END BLOCK: SCHEDULE VIEW ════════════════════════════════════════ */
+// A row short of room keeps its name readable and lets the last flags go: they
+// wrap to a second line that is cut off. That leaves a hole where the half-
+// fitting flag was, and nothing says a flag is missing. This closes the hole
+// (the name gets the space back) and writes how many are hidden ("+2").
+// Opening the card shows them all.
+function _calFlagsTidy(inner){
+  const all=inner.querySelectorAll('.cal-cc-hd .cc-flags');
+  all.forEach(f=>{
+    if(f.style.maxWidth) f.style.maxWidth='';
+    if(f.hasAttribute('data-more')){ f.removeAttribute('data-more'); f.removeAttribute('title'); f.classList.remove('cc-flags-none'); }
+  });
+  const cut=[];
+  all.forEach(f=>{
+    // v1.12.0 — on a clean row most flags are not displayed: they are not "more"
+    const k=(inner.classList.contains('cal-clean')&&!inner.classList.contains('cal-two'))?[...f.children].filter(e=>e.offsetWidth>0):f.children, n=k.length;
+    if(!n || f.closest('.cal-cc').querySelector('.cc-body.open')) return;
+    const top=k[0].offsetTop, cw=f.clientWidth;
+    // how many fit on the first line inside `room`
+    const fit=room=>{
+      let shown=0, right=0;
+      for(let i=0;i<n;i++){
+        const e=k[i];
+        if(e.offsetTop>top+2 || e.offsetLeft+e.offsetWidth>room+1) break;
+        shown++; right=e.offsetLeft+e.offsetWidth;
+      }
+      return [shown,right];
+    };
+    let [shown,right]=fit(cw);
+    if(shown<n){
+      [shown,right]=fit(cw-CAL_MORE_W);      // the "+N" needs its own room: it must not sit on a flag
+      cut.push([f,right,n-shown,shown]);
+    }
+  });
+  cut.forEach(([f,right,more,shown])=>{
+    f.dataset.more=more;
+    f.classList.toggle('cc-flags-none', shown===0);
+    f.style.maxWidth=(right+(right?3:0)+CAL_MORE_W)+'px';
+    f.title=LANG==='es' ? more+' más — abre la tarjeta para verlas' : more+' more — open the card to see them';
+  });
+}
+function _calFit(){
+  try{
+    const inner=document.getElementById('cal-inner'), pane=document.getElementById('pcalendar');
+    if(!inner||!pane||pane.classList.contains('hidden')||inner.offsetParent===null) return;
+    if(window.innerWidth<=768){
+      inner.style.removeProperty('--cal-row'); inner.style.removeProperty('--cal-fs');
+      inner.classList.remove('cal-wide','cal-tight','cal-xtight','cal-two');
+      inner.querySelectorAll('.cal-day-head').forEach(h=>{ h.style.minHeight=''; });
+      _calFlagsTidy(inner);
+      return;
+    }
+    const col=inner.querySelector('.cal-day-col');
+    if(!col) return;
+    // v1.12.0 — a second toolbar row costs every Schedule row 2 px. If dropping the
+    // legend's words (they stay as tooltips) brings it back to one row, do that;
+    // if it would wrap anyway (narrow windows), leave the legend as it is.
+    const _tb=pane.querySelector('.cal-toolbar');
+    if(_tb){
+      _tb.classList.remove('cal-tb-compact');
+      if(_tb.offsetHeight>60){ _tb.classList.add('cal-tb-compact'); if(_tb.offsetHeight>60) _tb.classList.remove('cal-tb-compact'); }
+    }
+    const cw=col.getBoundingClientRect().width;
+    inner.classList.toggle('cal-wide', cw>=380);
+    inner.classList.toggle('cal-tight', cw<270);
+    inner.classList.toggle('cal-xtight', cw<220);
+    let rows=0;
+    inner.querySelectorAll('.cal-week-section').forEach(s=>{
+      let m=1;
+      s.querySelectorAll('.cal-day-col').forEach(c=>{ const n=c.querySelectorAll('.cal-cc').length; if(n>m) m=n; });
+      rows+=m;
+    });
+    const de=document.documentElement;
+    const over=v=>{ inner.style.setProperty('--cal-row', v+'px'); return de.scrollHeight-window.innerHeight; };
+    inner.classList.remove('cal-two');
+    // v1.10.0 — one header that wraps to two lines (a long day name with the ⚠
+    // and three-digit miles) pushed its rows below the others'. Same height
+    // for the five headers of a week.
+    inner.querySelectorAll('.cal-grid').forEach(g=>{
+      const hs=[...g.querySelectorAll('.cal-day-head')];
+      hs.forEach(h=>{ h.style.minHeight=''; });
+      const m=Math.max(0,...hs.map(h=>h.offsetHeight));
+      hs.forEach(h=>{ if(h.offsetHeight<m) h.style.minHeight=m+'px'; });
+    });
+    inner.classList.add('cal-measuring');
+    let row=CAL_ROW_MAX, ov=over(row);
+    for(let i=0; i<3 && ov>0 && row>CAL_ROW_MIN; i++){
+      row=Math.max(CAL_ROW_MIN, row-Math.ceil(ov/rows));
+      ov=over(row);
+    }
+    if(ov>2*(CAL_ROW_MIN+6)){ row=CAL_ROW_DEF; over(row); }
+    // v1.10.0 — roomy: single-line rows are at their tallest and rows of two
+    // lines (52 px) fit as well. Name on top, zone / A+B / flags below.
+    if(row>=CAL_ROW_MAX){
+      inner.classList.add('cal-two');
+      if(over(CAL_ROW_TWO)>0){ inner.classList.remove('cal-two'); over(row); }
+    }
+    inner.classList.remove('cal-measuring');
+    // v1.11.0 — trimming the top band took both weeks from 28 to 30 px rows, and
+    // the 15 px letters that come with a 30 px row cut five more names in 334 px
+    // columns. Between 14 and 16 px the letters follow the row only while that
+    // costs no name; from 16 px (rows of 32 and up) nothing changes.
+    inner.style.removeProperty('--cal-fs');
+    if(!inner.classList.contains('cal-two')){
+      const _nm=[...inner.querySelectorAll('.cc-name')];
+      const _cut=()=>_nm.filter(n=>n.scrollWidth>n.clientWidth+1).length;
+      const _c0=_nm.length?_cut():0;
+      const _fs=_nm.length?parseFloat(getComputedStyle(_nm[0]).fontSize):0;
+      if(inner.classList.contains('cal-clean')){
+        // v1.12.0 — clean rows: from the size the row allows down to the floor,
+        // keep the largest size that cuts the fewest names.
+        if(_c0){
+          const _floor=inner.classList.contains('cal-tight')?14:15;
+          let _best=0, _min=_c0;                           // 0 = the natural size
+          for(let f=Math.ceil(_fs)-1; f>=_floor && _min>0; f--){
+            inner.style.setProperty('--cal-fs', f+'px');
+            const c=_cut(); if(c<_min){ _min=c; _best=f; }
+          }
+          if(_best) inner.style.setProperty('--cal-fs', _best+'px'); else inner.style.removeProperty('--cal-fs');
+        }
+      } else if(_c0 && _fs>14 && _fs<16){
+        inner.style.setProperty('--cal-fs','14px');
+        if(_cut()>=_c0) inner.style.removeProperty('--cal-fs');
+      }
+    }
+    _calFlagsTidy(inner);
+  }catch(e){ dbgWarn('calFit', e); }
+}
+window.addEventListener('resize', ()=>{ clearTimeout(window._calFitT); window._calFitT=setTimeout(_calFit, 120); });
+/* ═══ END BLOCK: SCHEDULE FIT ═════════════════════════════════════════ */
 function rcal(){
+  _calLimitSync();   // v1.10.0
+  _calViewSync();    // v1.12.0
   // Save which cards are expanded
   const expanded=new Set();
   document.querySelectorAll('.cal-cc').forEach(card=>{
@@ -8929,7 +9656,16 @@ function rcal(){
   document.getElementById('cal-q-label').textContent=q;
   const srch=(document.getElementById('cal-srch').value||'').toLowerCase();
   let clients=C.filter(c=>c.status==='active'&&c.day);
+  // v1.11.0 — zone / technician filters. They narrow the same list the search
+  // narrows, so rows, counts, hours, miles and the ⚠ limit all follow.
+  const _calAll=clients;
+  _calFilterValidate(_calAll);
+  if(srch||calFilterActive()) _calPrimeOrder(_calAll);
   if(srch)clients=clients.filter(c=>String(c.name||'').toLowerCase().includes(srch));
+  if(calFilterActive()) clients=clients.filter(_calFilterOk);
+  _calFilterSync(_calAll, clients.length);
+  _calCounts=[clients.length, _calAll.length, srch];   // v1.12.0
+  _calWallSync();
   const inner=document.getElementById('cal-inner');
   /* v1.8.2 — RENDER ATÓMICO. Antes esto era `inner.innerHTML=''` seguido de
      los appendChild: si la construcción lanzaba a mitad (un reminders con
@@ -8963,6 +9699,7 @@ function rcal(){
       }
     });
   }
+  _calFit();   // v1.9.9
   // Lazy: fill in per-day stats labels using only the geocode cache (no new API calls).
   // Triggers any time rcal() runs. The warmup background task fills the cache so this becomes accurate within seconds of page load.
   setTimeout(()=>updateScheduleDayStats(clients,q),50);
@@ -8997,6 +9734,7 @@ function updateScheduleDayStats(allClients,q){
       const partial = missing>0 ? ` <span style="color:#D97706;font-weight:500" title="${missing} ${LANG==='es'?'sin geocodificar':'not geocoded yet'}">~</span>` : '';
       el.innerHTML=`📅 <b>${_fmtMin(stats.totalMin)}</b>${partial} · 🛣️ ${stats.miles.toFixed(1)} mi`;
       el.title=`${LANG==='es'?'Día completo':'Full day'}: ${_fmtMin(stats.totalMin)}\n  ⚙️ ${_fmtMin(stats.prepMin)} ${LANG==='es'?'prep en oficina':'office prep'}\n  ⏱️ ${_fmtMin(stats.driveMin)} ${LANG==='es'?'manejo':'driving'}\n  🔧 ${_fmtMin(stats.serviceMin)} ${LANG==='es'?'servicio':'service'}\n  🚦 ${_fmtMin(stats.bufferMin)} ${LANG==='es'?'tráfico':'traffic'}\n  ☕ ${_fmtMin(stats.breakMin)} ${LANG==='es'?'breaks+lunch':'breaks+lunch'}${missing>0?`\n\n${missing} ${LANG==='es'?'dirección(es) sin geocodificar':'address(es) not yet geocoded'}`:''}`;
+      if(_calDayLoad(el,stats.totalMin)==='over') totalsByWeek[wt].over=(totalsByWeek[wt].over||0)+1;   // v1.10.0
       // Aggregate week totals (counting full days where most addresses are cached)
       totalsByWeek[wt].min += stats.totalMin;
       totalsByWeek[wt].miles += stats.miles;
@@ -9011,14 +9749,16 @@ function updateScheduleDayStats(allClients,q){
       else {
         summaryEl.style.display='flex';
         const partialMark=tot.partial?` <span style="color:#D97706" title="${LANG==='es'?'Algunas direcciones aún sin geocodificar':'Some addresses not yet geocoded'}">~</span>`:'';
-        summaryEl.innerHTML=`<span style="font-weight:700;color:#A46229">📊 ${LANG==='es'?'Total semana':'Week total'} ${wt}:</span>
+        summaryEl.innerHTML=`<span class="wsb-l" style="font-weight:700">📊 ${LANG==='es'?'Total semana':'Week total'} ${wt}:</span>
           <span><b>${tot.stops}</b> ${LANG==='es'?'paradas':'stops'}</span>
           <span><b>🛣️ ${tot.miles.toFixed(1)} mi</b></span>
           <span style="background:#A46229;color:#FFFFFF;padding:3px 10px;border-radius:6px;font-weight:700">📅 ${_fmtMin(tot.min)}${partialMark} ${LANG==='es'?'a la semana':'per week'}</span>
-          <span style="font-size:11px;color:#81786E;font-style:italic">🏠 ${LANG==='es'?'cada día inicia y termina en':'each day starts/ends at'} Aspen Spas</span>`;
+          <span class="wsb-n" style="font-size:12px;font-style:italic">🏠 ${LANG==='es'?'cada día inicia y termina en':'each day starts/ends at'} Aspen Spas</span>`;
+        if(tot.over){ const _lim=calDayLimit(); summaryEl.insertAdjacentHTML('beforeend','<span class="wsb-over">⚠ '+tot.over+' '+(LANG==='es'?(tot.over>1?'días':'día')+' sobre ':(tot.over>1?'days':'day')+' over ')+_lim+' h</span>'); }   // v1.10.0
       }
     }
   });
+  _calFit();   // v1.9.9 — the totals just appeared; a header may have changed height
 }
 
 function openVisitModal(cid,dateKey){
@@ -10002,7 +10742,7 @@ function _chemAlertBadgeHtml(cid){
   if(!alerts.length) return '';
   const latest = alerts[0];
   const labels = latest.params.map(p=>`${p.label}=${p.value}${p.unit?p.unit:''}`).join(', ');
-  return `<span style="font-size:10px;font-weight:700;background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;border-radius:8px;padding:0 5px;line-height:1.6;flex-shrink:0;cursor:help" title="${esc('⚠ Chemistry out of range: '+labels+' on '+latest.dateKey)}">🧪 ⚠</span>`;
+  return `<span class="cc-chem-flag" style="font-size:10px;font-weight:700;background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;border-radius:8px;padding:0 5px;line-height:1.6;flex-shrink:0;cursor:help" title="${esc('⚠ Chemistry out of range: '+labels+' on '+latest.dateKey)}">🧪 ⚠</span>`;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -12558,11 +13298,35 @@ function _buildRail(){
   nav.id='rail';
   nav.innerHTML='<div class="r-logo"><span class="aspen-logo-full"><svg class="leaf" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="rail-leaf-grad" x1="10" y1="6" x2="34" y2="40" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#E8823A"/><stop offset="1" stop-color="#C2662B"/></linearGradient></defs><path d="M30 4C22 6 12 12 10 24c-1.5 9 3 16 10 16 1-6 2-12 7-18-3 6-4 12-3 18 7-2 12-9 12-18C36 12 34 7 30 4Z" fill="url(#rail-leaf-grad)"/><path d="M20 34c2-7 5-13 10-18" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".7"/></svg><span class="wordmark"><span class="a">ASPEN</span> <span class="s">SPAS</span></span></span></div>'
     +groups.map(g=>'<div class="r-sec">'+g[0]+'</div>'
-      +g[1].map(id=>{ const t2=byId[id]; return '<button data-tab="'+t2[0]+'" onclick="_bnavGo(\''+t2[0]+'\')">'+t2[1]+' '+(es?t2[2]:t2[3])+'</button>'; }).join('')).join('')
+      +g[1].map(id=>{ const t2=byId[id]; return '<button data-tab="'+t2[0]+'" onclick="_bnavGo(\''+t2[0]+'\')" title="'+(es?t2[2]:t2[3])+'"><span class="r-ic">'+t2[1]+'</span><span class="r-tx">'+(es?t2[2]:t2[3])+'</span></button>'; }).join('')).join('')
+    +'<button type="button" id="rail-toggle" class="r-tg" onclick="toggleRail()"></button>'
     +'<div class="r-foot" id="rail-foot" onclick="switchUser()" title="'+(es?'Cambiar usuario':'Switch user')+'"></div>';
   document.body.appendChild(nav);
   _updRail('dash');
   _updRailState();
+}
+/* v1.10.0 — collapsible sidebar. 184 px open, 56 px collapsed (icons only,
+   labels as tooltips). Remembered on this device. Only where the sidebar
+   exists: office roles, 900 px and up. */
+const RAIL_MINI_LS='aspen_rail_mini';
+function railMini(){ try{ return localStorage.getItem(RAIL_MINI_LS)==='1'; }catch(e){ return false; } }
+function _railMiniApply(){
+  const mini=railMini() && document.body.classList.contains('rail-on');
+  document.body.classList.toggle('rail-mini', mini);
+  const b=document.getElementById('rail-toggle');
+  if(!b) return;
+  const es=LANG==='es';
+  const lbl=mini ? (es?'Abrir la barra lateral':'Open the sidebar') : (es?'Contraer':'Collapse');
+  b.setAttribute('aria-expanded', mini?'false':'true');
+  b.setAttribute('aria-label', lbl);
+  b.title=lbl;
+  b.innerHTML='<span class="r-ic">'+(mini?'»':'«')+'</span><span class="r-tx">'+lbl+'</span>';
+}
+function toggleRail(){
+  try{ if(railMini()) localStorage.removeItem(RAIL_MINI_LS); else localStorage.setItem(RAIL_MINI_LS,'1'); }catch(e){ dbgWarn('caught:',e); }
+  _railMiniApply();
+  // the page just got wider or narrower: whatever measures itself measures again
+  setTimeout(()=>{ try{ window.dispatchEvent(new Event('resize')); }catch(e){ dbgWarn('caught:',e); } }, 30);
 }
 function _updRail(tab){
   document.querySelectorAll('#rail button[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
@@ -12570,6 +13334,7 @@ function _updRail(tab){
 function _updRailState(){
   const on=CURRENT_ROLE==='admin'||CURRENT_ROLE==='organizer';
   document.body.classList.toggle('rail-on',!!on&&!(typeof PORTAL_TOKEN!=='undefined'&&PORTAL_TOKEN));
+  _railMiniApply();   // v1.10.0
   const f=document.getElementById('rail-foot');
   if(f){
     const who=CURRENT_ROLE==='organizer'?'Organizer':CURRENT_ROLE==='admin'?'Admin':'\u2014';
@@ -13899,7 +14664,7 @@ function openSystemStatus(){
 }
 /* ══════════ PRO PACK v1.3 — helpers (tanda 1) ══════════ */
 window._cSort={key:null,dir:1};
-const UI_VERSION='1.9.8';
+const UI_VERSION='1.12.0';
 function _initClientSort(){
   const th=document.getElementById('clients-thead');
   if(!th||th._sortInit) return;
@@ -13926,7 +14691,7 @@ function _updCrumb(tab){
   const el=document.getElementById('crumb'); if(!el) return;
   const es=LANG==='es';
   const m={dash:'Dashboard',clients:es?'Clientes':'Clients',calendar:es?'Agenda A/B':'Schedule A/B',billing:es?'Facturaci\u00f3n':'Billing',visits:es?'Visitas':'Visits',summary:'Summary',wctab:'Water Change'};
-  el.innerHTML='Chemical Maintenance <b>\u203A '+(m[tab]||tab)+'</b>';
+  el.innerHTML='<span class="cr-p">Chemical Maintenance </span><b><span class="cr-s">\u203A </span>'+(m[tab]||tab)+'</b>';
 }
 function _updUserChip(){
   try{
@@ -14096,6 +14861,14 @@ function _applySnap(d){
     const localData=localRaw?JSON.parse(localRaw):null;
     cloudNewer=!localData||!localData.savedAt||new Date(d.savedAt)>=new Date(localData.savedAt);
   }catch(e){ dbgWarn('caught:',e); }
+  // v1.9.9 — the comparison above reads this device's save time from
+  // localStorage, which is written about 400 ms AFTER a change (debounced). In
+  // that gap a cloud update from any device looked "newer", and the branches
+  // that are replaced whole (route order, technician list, organizers) wiped the
+  // change just made: a client dragged to a new position jumped back, and the
+  // save that followed stored the old order for good. A change that has not
+  // reached localStorage yet is newer than whatever is stored there.
+  if(_plPending) cloudNewer=false;
   applyCloudData(d, cloudNewer);
 }
 /* FIX #7 — proactive GC of per-photo localStorage backups. They were only
@@ -15077,12 +15850,16 @@ function _buildRouteSVG(pts, width, height){
 
 async function openDayMap(dayKey,wt,event){
   if(event)event.stopPropagation();
-  const cl=C.filter(c=>c.status==='active'&&c.day);
+  const clAll=C.filter(c=>c.status==='active'&&c.day);
+  // v1.11.0 — the stops the Schedule column shows, not the whole day
+  const _flt=(typeof calFilterActive==='function')&&calFilterActive();
+  if(_flt) _calPrimeOrder(clAll);
+  const cl=_flt?clAll.filter(_calFilterOk):clAll;
   const wc=cl.filter(c=>c.week===wt||c.week==='A&B');
   const dc=getOrderedClients(wc,dayKey,wt);
   const DN=getDN(),di=DAYS.indexOf(dayKey);
   document.getElementById('mdaymap-title').innerHTML=`🗺️ ${DN[di]} — Week ${wt} <button class="btn" style="font-size:12px;padding:3px 9px;margin-left:10px" onclick="refreshDayMapCache()" title="${LANG==='es'?'Recalcular ubicaciones':'Refresh locations'}">🔄 ${LANG==='es'?'Recargar':'Refresh'}</button>`;
-  document.getElementById('mdaymap-subtitle').textContent=`${dc.length} ${LANG==='es'?'clientes en ruta (orden actual)':'clients on route (current order)'}`;
+  document.getElementById('mdaymap-subtitle').textContent=`${dc.length} ${LANG==='es'?'clientes en ruta (orden actual)':'clients on route (current order)'}`+(_flt?' · '+_calFilterLabel():'');
   _routeClients=dc;_failedAddrs=[];
   window._routeDay={dayKey:dayKey, wt:wt};          // v1.9.7 — for "suggest a shorter order"
   window._routeDateKey=_routeDateFor(dayKey,wt);     // v1.9.6 — pins coloured by that day's visits
@@ -15560,7 +16337,7 @@ async function printWeekRoute(weekOffset, techName){
 
   const clients=C.filter(c=>c.status==='active'&&c.day);
   let weekClients=clients.filter(c=>c.week===weekType||c.week==='A&B');
-  if(techName) weekClients=weekClients.filter(c=>c.techI===techName);
+  if(techName) weekClients=weekClients.filter(c=>_rtMatch(c,techName));   // v1.11.0 — was c.techI (a tech-visit note): always empty
 
   const DAYS_KEYS=['Mon','Tue','Wed','Thu','Fri'];
   const DAY_NAMES=LANG==='es'
@@ -21185,6 +21962,7 @@ document.addEventListener('keydown',e=>{
     if(e.key==='n'||e.key==='N'){ om('madd'); return; }
     if(e.key==='w'||e.key==='W'){ _bnavGo('wctab'); return; }
     if(e.key==='d'||e.key==='D'){ toggleDarkMode(); return; }
+    if(e.key==='f'||e.key==='F'){ if(ctab==='calendar') calWallToggle(true); return; }   // v1.12.0
     if(e.key==='?'){ const k=document.getElementById('kbd-ov'); if(k) k.classList.add('open'); return; }
   }catch(err){ dbgWarn('kbd',err); }
 });

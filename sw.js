@@ -34,8 +34,15 @@
    v1.9.8 — nothing changed in this file but the version. The fix for the
    "New version" banner that never showed is in index.html (the page looked
    for the new worker only after it had already finished installing).
+
+   v1.9.9 — version only. The change is in index.html (Schedule A/B tab).
+   v1.10.0 — version only (index.html: this week / today, day limit,
+   collapsible sidebar, two-line rows).
+   v1.11.0 — version only (index.html: thinner top band, Schedule filters
+   by zone and technician).
+   v1.12.0 — version only (index.html: Schedule clean rows and full screen).
    ═══════════════════════════════════════════════════════════════════ */
-const CACHE_VERSION = 'cm-v1.9.8';
+const CACHE_VERSION = 'cm-v1.12.0';
 const RUNTIME_CACHE = 'cm-runtime-v1';
 const RUNTIME_MAX = 400;                 // entries (tiles + photos + CDN files)
 const OWN_PREFIX = 'cm-';
