@@ -10057,7 +10057,18 @@ function _vlWithoutHeavyPhotos(VLsrc, keepDays){
 
    Se guardan 18 meses: cubre el trimestre en curso, los cuatro anteriores y
    el mismo trimestre del año pasado, que es lo que se compara de verdad. */
-const LS_KEEP_VISIT_DAYS = 548;   // ~18 meses
+/* v1.13.0 (9 dic 2026) — DE 18 MESES A 60 DIAS.
+   Medido en el navegador de Alberto: esta llave pasó de 1.380 KB (12 ago) a
+   3.234 KB (9 dic) — unos 15 KB por día, el triple de lo que se había
+   proyectado arriba — y ya era el 44 % del cajón que comparten TODAS las apps
+   de aspenservices.github.io (7.310 de ~10.240 KB). A 18 meses, esta sola
+   llave habría pasado de 8.000 KB.
+   El cajón solo hace falta para pintar al instante al abrir. El historial
+   completo vive en IndexedDB (sin ese tope) y en Firebase, y vuelve a la
+   memoria en cada arranque — ver _idbHydrateIfNeeded() y _idbRestoreTrimmed().
+   Si aun así no cabe, persistLocal() baja a 30 y luego a 14 días. */
+const LS_KEEP_VISIT_DAYS = 60;
+const LS_KEEP_VISIT_STEPS = [30, 14];   // bajo presión de espacio
 function _vlWithinRetention(VLsrc, keepDays){
   if(!(keepDays > 0)) return {src:VLsrc, pruned:0};
   const cutoff = _localDateKey(new Date(Date.now() - keepDays*86400000));
@@ -10073,16 +10084,17 @@ function _vlWithinRetention(VLsrc, keepDays){
   return {src:out, pruned:pruned};
 }
 
-function _lsPayloadStr(keepDays){
+function _lsPayloadStr(keepDays, visitDays){
   const p = getBackupPayload();
   p.savedAt = new Date().toISOString();
   if(keepDays !== null){
-    const kept = _vlWithinRetention(VL, LS_KEEP_VISIT_DAYS);
+    const days = (visitDays > 0) ? visitDays : LS_KEEP_VISIT_DAYS;   // v1.13.0
+    const kept = _vlWithinRetention(VL, days);
     _PERF.lsPrunedVisits = kept.pruned;
     p.VL = _vlWithoutHeavyPhotos(kept.src, keepDays);
     // Marca para que el arranque sepa que esta copia esta RECORTADA por
     // politica y no confunda "no esta aqui" con "no existe".
-    p._vlRetentionDays = LS_KEEP_VISIT_DAYS;
+    p._vlRetentionDays = days;
   }
   const s = JSON.stringify(p);
   // REVISION v1.8.1 — solo la llamada de localStorage (keepDays !== null) mide
@@ -10120,6 +10132,11 @@ function _lsPayloadStr(keepDays){
 function persistLocal(){
   if(_trySetLS(LS_KEY, _lsPayloadStr(3)))     return {ok:true,  trimmed:false}; // politica normal
   if(_trySetLS(LS_KEY, _lsPayloadStr(0)))     return {ok:true,  trimmed:true};  // presion: sin fotos
+  // v1.13.0 — mas presion: menos dias. El cajon es de todas las apps; antes que
+  // dejar de guardar, esta se encoge. El historial completo sigue en IndexedDB.
+  for(let i=0;i<LS_KEEP_VISIT_STEPS.length;i++){
+    if(_trySetLS(LS_KEY, _lsPayloadStr(0, LS_KEEP_VISIT_STEPS[i]))) return {ok:true, trimmed:true};
+  }
   return {ok:false, trimmed:false};
 }
 
@@ -11163,7 +11180,13 @@ function saveData(){
   // 3) IndexedDB mirror — already debounced at 4 s.
   try{
     clearTimeout(window._idbT);
-    window._idbT=setTimeout(()=>{ try{ idbSet(LS_KEY,_lsPayloadStr(null)); }catch(e){ dbgWarn('caught:',e); } },4000);
+    // v1.13.0 — el espejo se escribe con lo que hay EN MEMORIA. Mientras la
+    // rehidratacion no haya terminado, la memoria puede ser solo la copia
+    // recortada del cajon: escribirla aqui pisaria el historial completo.
+    window._idbT=setTimeout(function _idbMirror(){ try{
+      if(!window._idbHydrated && performance.now()<30000){ window._idbT=setTimeout(_idbMirror,1500); return; }
+      idbSet(LS_KEY,_lsPayloadStr(null));
+    }catch(e){ dbgWarn('caught:',e); } },4000);
   }catch(e){ dbgWarn('caught:',e); }
 }
 
@@ -12244,8 +12267,48 @@ async function _idbHydrateIfNeeded(){
     if(!lsRaw || at(idbRaw)>at(lsRaw)){
       applyCloudData(JSON.parse(idbRaw));
       dbg('idb: hydrated local state from IndexedDB backup');
+    } else {
+      _idbRestoreTrimmed(idbRaw, lsRaw, at);   // v1.13.0
     }
   }catch(e){ dbgWarn('idbHydrate',e); }
+  finally{ window._idbHydrated=true; }
+}
+/* v1.13.0 — EL CAJON ES MAS NUEVO QUE EL ESPEJO. Pasa cada vez que la app se
+   cierra antes de los 4 s que tarda el espejo en escribirse (un tecnico que
+   guarda la visita y cierra). El cajon manda en todo lo reciente, pero esta
+   RECORTADO por antigüedad: lo que el recorte dejo fuera hay que traerlo del
+   espejo, o la memoria se queda sin historial y el siguiente guardado pisa el
+   espejo con la copia recortada (medido en la 1.12.0: de 4.411 visitas a 672).
+   Solo se traen visitas ANTERIORES a la ventana del cajon y que no existan en
+   memoria. Dentro de la ventana el cajon es la verdad: si algo no esta, es que
+   se borro. Y si el espejo es mas de 25 dias mas viejo que el cajon no se usa:
+   los tombstones viven 30 dias y podria traer visitas borradas. */
+function _idbRestoreTrimmed(idbRaw, lsRaw, at){
+  try{
+    const ls=JSON.parse(lsRaw)||{}, days=Number(ls._vlRetentionDays)||0;
+    if(!(days>0)) return 0;                                   // copia local sin recortar: no falta nada
+    const tLs=at(lsRaw), tIdb=at(idbRaw);
+    if(!tLs || !tIdb || (tLs-tIdb)>25*86400000) return 0;
+    const cutoff=_localDateKey(new Date(tLs - days*86400000));
+    const src=(JSON.parse(idbRaw)||{}).VL||{};
+    let n=0;
+    Object.keys(src).forEach(cid=>{
+      const dates=src[cid]||{};
+      Object.keys(dates).forEach(dk=>{
+        if(!(dk<cutoff)) return;                              // dentro de la ventana manda el cajon
+        if(VL[cid] && VL[cid][dk]!==undefined) return;
+        if(!dates[dk]) return;
+        if(!VL[cid]) VL[cid]={};
+        VL[cid][dk]=dates[dk]; n++;
+      });
+    });
+    if(n){
+      dbg('idb: restored '+n+' older visit(s) the shared-storage copy had trimmed');
+      try{ ra(); }catch(e){ dbgWarn('caught:',e); }
+      try{ if(CURRENT_ROLE==='tech') _scheduleTechRerender(); }catch(e){ dbgWarn('caught:',e); }
+    }
+    return n;
+  }catch(e){ dbgWarn('idbRestoreTrimmed',e); return 0; }
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -14664,7 +14727,7 @@ function openSystemStatus(){
 }
 /* ══════════ PRO PACK v1.3 — helpers (tanda 1) ══════════ */
 window._cSort={key:null,dir:1};
-const UI_VERSION='1.12.0';
+const UI_VERSION='1.13.0';
 function _initClientSort(){
   const th=document.getElementById('clients-thead');
   if(!th||th._sortInit) return;

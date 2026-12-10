@@ -41,8 +41,9 @@
    v1.11.0 — version only (index.html: thinner top band, Schedule filters
    by zone and technician).
    v1.12.0 — version only (index.html: Schedule clean rows and full screen).
+   v1.13.0 — version only (index.html: shared storage keeps 60 days of visits; full history stays in IndexedDB).
    ═══════════════════════════════════════════════════════════════════ */
-const CACHE_VERSION = 'cm-v1.12.0';
+const CACHE_VERSION = 'cm-v1.13.0';
 const RUNTIME_CACHE = 'cm-runtime-v1';
 const RUNTIME_MAX = 400;                 // entries (tiles + photos + CDN files)
 const OWN_PREFIX = 'cm-';
