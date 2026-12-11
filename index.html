@@ -668,7 +668,7 @@ body.role-organizer .role-admin-only{display:none!important}
   background:#F0FDF4;border:1px solid #86EFAC;border-radius:9px;
   padding:11px 13px;margin-bottom:14px;font-size:14px;line-height:1.5;
   color:#3B2C1E;white-space:pre-wrap;font-family:-apple-system,system-ui,sans-serif;
-  max-height:38vh;overflow-y:auto
+  max-height:38vh;overflow-y:auto;overflow-wrap:anywhere
 }
 .fsms-bg.no-visit .fsms-msg{background:#FEF2F2;border-color:#FCA5A5}
 .fsms-send{
@@ -12072,6 +12072,7 @@ function doInit(config){
       setTimeout(()=>{ try{ if(_onceThisSession('gcCloud')) _gcCloudHousekeeping(); }catch(e){ dbgWarn('caught:',e); } },12000);   // MEJORA #9
       fbConnected=true;
       updateCloudIndicator(true);
+      setTimeout(()=>{ try{ _rlFlushPortal(); }catch(e){ dbgWarn('caught:',e); } },4000);   // v1.14.0 — portales de visitas cerradas sin conexión
       console.log('☁️ Firebase connected');
     }).catch(e=>{
       console.warn('Auth error:',e);
@@ -12212,10 +12213,15 @@ function applyCloudData(d, cloudNewer){
         // v1.9.8 — see BLOCK: CLIENT EXTRAS. The cloud copy wins the record;
         // if this device's four fields are the newer ones they ride along,
         // and the cloud gets them back.
-        if(cts>=lts){ if(_xtCarry(cl,loc)) _xHeal++; C[C.indexOf(loc)]=cl; byId.set(cl.id,cl); }
+        /* v1.14.0 — la llave del portal (portalToken) puede nacer en el teléfono del técnico al armar el mensaje de la visita, sin
+           tocar lastModified. Si la copia de la nube gana el registro y no la trae, la llave de aquí se conserva y se le devuelve a
+           la nube; si la nube trae otra, manda la de la nube. Y al revés: un registro local más nuevo toma la llave de la nube si no tenía. */
+        if(cts>=lts){ if(_xtCarry(cl,loc)) _xHeal++; if(!cl.portalToken&&loc.portalToken){ cl.portalToken=loc.portalToken; _xHeal++; } C[C.indexOf(loc)]=cl; byId.set(cl.id,cl); }
         // …and the other way round: a locally newer record still takes newer
         // fields from the cloud.
-        else _xtCarry(loc,cl);
+        /* …y si el registro de AQUÍ es el más nuevo y la nube trae la llave (un iPad atrasado subió su copia vieja con ella), se toma
+           la llave y se vuelve a subir la copia buena: así el dato viejo no se queda en la nube hasta el próximo guardado. */
+        else { _xtCarry(loc,cl); if(!loc.portalToken&&cl.portalToken){ loc.portalToken=cl.portalToken; _xHeal++; } }
       });
       if(_xHeal) _xHealSoon();
       if(cloudNewer){
@@ -12529,7 +12535,7 @@ async function _uploadChkPhoto(b64,cid,dateKey,iid,backupKey){
     // If the visit was already committed carrying the b64, upgrade it in place
     try{
       const v=VL[cid]&&VL[cid][dateKey];
-      if(v&&v.checklist&&v.checklist.photos&&v.checklist.photos[iid]===b64){ v.checklist.photos[iid]=url; v._timestamp=Date.now(); saveData(); }
+      if(v&&v.checklist&&v.checklist.photos&&v.checklist.photos[iid]===b64){ v.checklist.photos[iid]=url; v._timestamp=Date.now(); saveData(); _rlRepub(cid); }   // v1.14.0 — y el portal, con la foto
     }catch(e){ dbgWarn('caught:',e); }
     dbg('photo → Storage:',path);
   }catch(e){ dbgWarn('photo upload failed (kept as base64):',e&&e.message); }
@@ -12610,6 +12616,7 @@ async function _migrateRecentPhotos(){
               VL[cid][dk]._timestamp=Date.now();
             }
           }catch(e){ dbgWarn('caught:',e); }
+          _rlRepub(cid);   // v1.14.0
           upgraded++;
         }
       }
@@ -12673,18 +12680,76 @@ function wcMarkNotified(cid,quiet){
    client's browser reads ONLY their data — never the full database.
    Customer-facing → English. */
 const PORTAL_TOKEN=(()=>{ try{ return new URLSearchParams(location.search).get('portal'); }catch(e){ return null; } })();
+/* ── v1.14.0 (10 dic 2026) — LINK DEL REPORTE DE UNA VISITA ─────────────────────────────────────
+   Pedido de Alberto: el mensaje que el técnico ya está obligado a enviar al cerrar la visita lleva
+   un link, y el cliente abre el reporte de ESA visita (lecturas, químicos, lo que se hizo, fotos)
+   y puede bajar el PDF. Se reutiliza este portal: el link es el del cliente + &v=AAAA-MM-DD, y con
+   ese parámetro el portal pinta solo esa visita (sin historial y sin «Service credit»).
+   · La llave nueva sale de crypto (24 caracteres). Quien ya tenía link del portal conserva la suya.
+   · La copia publicada sigue sin notas del técnico, GPS ni horas de check-in.
+   · Si la visita se cierra sin conexión, el cliente queda en una lista local y su portal se publica
+     al volver (_rlFlushPortal). */
+const PORTAL_VISIT=(()=>{ try{ const v=new URLSearchParams(location.search).get('v')||''; return /^\d{4}-\d{2}-\d{2}$/.test(v)?v:''; }catch(e){ return ''; } })();
+function _rlToken(){
+  const A='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'; let out=''; const b=new Uint8Array(64); let i=64;
+  while(out.length<24){ if(i>=64){ crypto.getRandomValues(b); i=0; } const x=b[i++]; if(x<228) out+=A.charAt(x%57); }
+  return out;
+}
+/* La llave se crea SIN tocar lastModified: los clientes se fusionan «gana el registro más nuevo», y un teléfono de técnico que
+   llevaba rato sin señal habría pisado con su copia vieja lo que la oficina cambió mientras tanto. La llave viaja aparte: ver
+   «la llave del portal no se pierde» en applyCloudData(). */
+function _rlEnsureToken(c){ if(!c) return ''; if(!c.portalToken) c.portalToken=_rlToken(); return c.portalToken; }
+function _rlLink(c,dateKey){
+  try{
+    if(!c||!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey||''))) return '';
+    const t=_rlEnsureToken(c);
+    return t ? location.origin+location.pathname+'?portal='+encodeURIComponent(t)+'&v='+dateKey : '';
+  }catch(e){ dbgWarn('report link',e); return ''; }
+}
+const _RL_PEND='aspen_cm_portal_pend';
+function _rlPendAdd(cid){ try{ const a=JSON.parse(localStorage.getItem(_RL_PEND)||'[]'); if(a.indexOf(cid)<0){ a.push(cid); localStorage.setItem(_RL_PEND,JSON.stringify(a.slice(-300))); } }catch(e){ dbgWarn('portal pend',e); } }
+function _rlPendDel(cid){ try{ const a=JSON.parse(localStorage.getItem(_RL_PEND)||'[]').filter(x=>x!==cid); if(a.length) localStorage.setItem(_RL_PEND,JSON.stringify(a)); else localStorage.removeItem(_RL_PEND); }catch(e){ dbgWarn('portal pend',e); } }
+/* Cada publicación se anota antes de salir y se borra cuando el servidor la confirma. Si la app se cierra en medio (el técnico toca
+   «Enviar y guardar», se abre Mensajes y iOS suspende la app), el envío que quedó en memoria se pierde: esta lista lo repite al volver. */
+function _rlFlushPortal(){
+  let n=0;
+  try{
+    if(!fbConnected||!fbDB||navigator.onLine===false) return 0;
+    const a=JSON.parse(localStorage.getItem(_RL_PEND)||'[]'); if(!a.length) return 0;
+    a.forEach(cid=>{ const c=C.find(x=>x.id===cid); if(c&&c.portalToken){ _publishClientPortal(c); n++; } else _rlPendDel(cid); });
+    if(n) dbg('portal: '+n+' pendiente(s) publicados otra vez');
+  }catch(e){ dbgWarn('portal flush',e); }
+  return n;
+}
+function _rlRepub(cid){ try{ const c=C.find(x=>String(x.id)===String(cid)); if(c&&c.portalToken) _portalRepublishSoon(c.id); }catch(e){ dbgWarn('portal repub',e); } }
+const _rlFotoOrden=k=>k==='photo_before'?0:(k==='photo_after'?1:2);
 function _publishClientPortal(c){
   try{
-    if(!fbConnected||!fbDB||!c||!c.portalToken) return;
+    if(!c||!c.portalToken) return;
+    _rlPendAdd(c.id);                       // v1.14.0 — pendiente hasta que el servidor confirme (ver _rlFlushPortal)
+    if(!fbConnected||!fbDB) return;
     const vl=VL[c.id]||{};
     const visits=[];
     Object.keys(vl).sort().reverse().forEach(dk=>{
-      if(visits.length>=12) return;
+      if(visits.length>=30) return;   // v1.14.0 — eran 12: el link del reporte de una visita deja de abrir cuando la visita sale de la copia; el historial sigue enseñando 12
       const v=vl[dk];
       if(!v||v._deleted) return;
       const chk=v.checklist||{};
-      const photos=Object.values(chk.photos||{}).filter(p=>typeof p==='string'&&p.indexOf('https://')===0);
-      visits.push({ date:dk, status:v.status||'done', tech:v.tech||chk.tech||'', readings:chk.readings||null, chemicals:chk.chemicals||null, photos:photos });
+      /* v1.14.0 — fotos en orden (antes, después) con su nombre al lado (pk), y lo que el reporte de UNA visita necesita:
+         el sistema (para los nombres de las lecturas), las tareas marcadas (did) y el nivel de agua. Campos NUEVOS al lado de
+         los de siempre: la forma de los viejos no cambia. Siguen fuera: notas, GPS, check-in/out. */
+      const pm=chk.photos||{};
+      const pk=Object.keys(pm).filter(k=>typeof pm[k]==='string'&&pm[k].indexOf('https://')===0).sort((a,b)=>_rlFotoOrden(a)-_rlFotoOrden(b));
+      const photos=pk.map(k=>pm[k]);
+      const vis={ date:dk, status:v.status||'done', tech:v.tech||chk.tech||'', readings:chk.readings||null, chemicals:chk.chemicals||null, photos:photos };
+      try{
+        if(pk.length) vis.pk=pk;
+        if(chk.system) vis.sys=String(chk.system);
+        if(chk.water_level) vis.wl=String(chk.water_level);
+        const did=[]; getChkTemplate(chk.system).sections.forEach(sec=>sec.items.forEach(it=>{ if(!it.type && chk.items && chk.items[it.id]===true) did.push(it.id); }));
+        if(did.length) vis.did=did;
+      }catch(e){ dbgWarn('portal visit extras',e); }
+      visits.push(vis);
     });
     const snap={ name:c.name, freq:c.freq||'', nextWaterChange:c.nwc||'', lastWaterChange:c.lwc||'', sanitizer:c.san||'', visits:visits, updatedAt:new Date().toISOString() };
     // v1.9.6 — the next visit on the real schedule (closed days and pauses skipped; a make-up counts)
@@ -12709,7 +12774,7 @@ function _publishClientPortal(c){
         if(creds.length) snap.credits=creds.slice(0,4);
       }catch(e){ dbgWarn('portal credit',e); }
     }
-    fbDB.ref('aspen_spas/portal/'+c.portalToken).set(snap).catch(e=>dbgWarn('portal publish',e));
+    { const _cid=c.id; fbDB.ref('aspen_spas/portal/'+c.portalToken).set(snap).then(()=>_rlPendDel(_cid)).catch(e=>dbgWarn('portal publish',e)); }
   }catch(e){ dbgWarn('portal',e); }
 }
 function copyClientPortalLink(cid){
@@ -12729,7 +12794,7 @@ function _renderClientPortal(token){
   const ov=document.createElement('div');
   ov.id='client-portal';
   ov.style.cssText='position:fixed;inset:0;z-index:999999;background:#F4F8F9;overflow:auto;-webkit-overflow-scrolling:touch';
-  ov.innerHTML='<div style="max-width:640px;margin:0 auto;padding:0 16px 60px" id="cp-body"><div style="text-align:center;padding:80px 0;color:#5A6A72;font-size:15px">Loading your spa care history…</div></div>';
+  ov.innerHTML='<div style="max-width:640px;margin:0 auto;padding:0 16px 60px" id="cp-body"><div style="text-align:center;padding:80px 0;color:#5A6A72;font-size:15px">'+(PORTAL_VISIT?'Loading your service report…':'Loading your spa care history…')+'</div></div>'+_PORTAL_PRINT_CSS;
   document.body.appendChild(ov);
   let tries=0;
   const tryLoad=()=>{
@@ -12738,30 +12803,163 @@ function _renderClientPortal(token){
       const d=s.val();
       const el=document.getElementById('cp-body');
       if(!d){ el.innerHTML='<div style="text-align:center;padding:80px 0;color:#5A6A72">This link is not active.<br>Please contact Aspen Spas at (314) 776-5050.</div>'; return; }
-      el.innerHTML=_portalHtml(d);
+      window._portalData=d;
+      if(PORTAL_VISIT){ el.innerHTML=_portalVisitHtml(d,PORTAL_VISIT); _portalVisitWire(el); }   // v1.14.0 — el link del mensaje: solo esa visita
+      else { el.setAttribute('data-st','portal'); el.innerHTML=_portalHtml(d); }
     }).catch(()=>{
       document.getElementById('cp-body').innerHTML='<div style="text-align:center;padding:80px 0;color:#5A6A72">Could not load your history right now.<br>Please try again later or call (314) 776-5050.</div>';
     });
   };
+  window._portalLoad=tryLoad;   // v1.14.0 — «Try again» del reporte que aún no llega
   setTimeout(tryLoad,800);
+}
+/* ── v1.14.0 — EL REPORTE DE UNA VISITA (link del mensaje: ?portal=<llave>&v=AAAA-MM-DD) ───────────────────────────
+   Misma copia que el portal, pero se pinta SOLO esa visita: prueba del agua (antes/después), químicos, lo que se hizo,
+   fotos y «Download PDF». Sin historial, sin próximo cambio de agua y sin «Service credit». Todo lo que viene de la copia
+   pasa por esc(); las fotos solo salen si viven en el almacén de este proyecto. */
+const _PORTAL_PRINT_CSS='<style>@media print{body>*:not(#client-portal){display:none!important}#client-portal{position:static!important;overflow:visible!important;background:#fff!important}#cp-acc,#cp-pdf,#cp-print{display:none!important}#cp-body{max-width:none!important;padding-bottom:0!important}.cp-card,.cp-ph{break-inside:avoid}.cp-hdr{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style>';
+const _P_LECT={br:'Bromine (ppm)',cl:'Chlorine (ppm)',alk:'Alkalinity (ppm)',ph:'pH',ca:'Calcium (ppm)',po4:'Phosphate (ppb)'};
+const _P_LECT_C={br:'Bromine',cl:'Chlorine',alk:'Alkalinity',ph:'pH',ca:'Calcium',po4:'Phosphate'};
+const _P_QUIM={chlorine:['Chlorine','oz'],bromine:['Bromine','tabs'],shock:['Shock','oz'],clarifier:['Clarifier','oz'],gentle_spa:['Gentle Spa','oz'],phosphate_remover:['Phosphate Remover','oz'],trublu_salt:['TruBlu Salt','lbs'],ph_up:['pH Up','oz'],ph_down:['pH Down','oz'],alk_up:['Alkalinity Up','oz'],calcium:['Calcium Hardness','oz'],inclear_cart:['@frogease cartridge','']};
+function _portalQuim(id){ return _P_QUIM[id]||[String(id).replace(/_/g,' '),'']; }
+function _portalFotoOk(u){ return typeof u==='string' && /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/chemical-maintence\.[a-z0-9.-]+\/o\/[^\s"'<>\\]+$/i.test(u); }
+function _portalNombre(n){ n=String(n||'').replace(/\s+/g,' ').trim(); const k=n.indexOf(','); if(k<1) return n; const ap=n.slice(0,k).trim(), pi=n.slice(k+1).trim(); if(!pi||pi.indexOf(',')>=0||/^(inc|llc|l\.l\.c|co|corp|ltd|lp|pc|jr|sr|ii|iii|iv)\.?$/i.test(pi)) return n; return pi+' '+ap; }
+/* lecturas → { filas:[{k,l,c,a,d}] (antes a / después d), extra:[[etiqueta,valor]] } — entiende la forma de hoy (por momento) y la vieja (plana) */
+function _portalLect(r){
+  const out={filas:[],extra:[]}; if(!r||typeof r!=='object') return out;
+  const s=x=>(x==null?'':String(x)), obj=x=>(x&&typeof x==='object')?x:{};
+  const plano={}; let hayPlano=false; Object.keys(r).forEach(k=>{ if(r[k]!=null&&typeof r[k]!=='object'){ plano[k]=r[k]; hayPlano=true; } });
+  const a=obj(r.reading_before), d=hayPlano?Object.assign({},plano,obj(r.reading_after)):obj(r.reading_after);
+  const ks=['br','cl','alk','ph','ca']; Object.keys(a).concat(Object.keys(d)).forEach(k=>{ if(ks.indexOf(k)<0) ks.push(k); });
+  ks.forEach(k=>{ const va=s(a[k]), vd=s(d[k]); if(va===''&&vd==='') return; out.filas.push({k:k,l:_P_LECT[k]||String(k).toUpperCase(),c:_P_LECT_C[k]||String(k).toUpperCase(),a:va,d:vd}); });
+  Object.keys(r).forEach(iid=>{ if(iid==='reading_before'||iid==='reading_after') return; const o=r[iid]; if(!o||typeof o!=='object') return;
+    Object.keys(o).forEach(k=>{ const v=s(o[k]); if(v==='') return; out.extra.push([iid==='trublu_test'?'TruBlu salt (mg/L)':(_P_LECT[k]||String(k).toUpperCase()), v]); }); });
+  return out;
+}
+function _portalTareas(v){
+  const out=[]; try{ const ids=Array.isArray(v.did)?v.did:[]; if(!ids.length) return out; const en={};
+    Object.keys(CHK_TEMPLATES).forEach(sys=>CHK_TEMPLATES[sys].sections.forEach(sec=>sec.items.forEach(it=>{ if(!it.type && it.en && (!en[it.id]||sys===v.sys)) en[it.id]=it.en; })));
+    ids.forEach(id=>{ if(typeof id==='string' && en[id]) out.push(en[id]); });
+  }catch(e){ dbgWarn('portal tareas',e); } return out;
+}
+function _portalFotos(v){ const ph=Array.isArray(v.photos)?v.photos:[], pk=Array.isArray(v.pk)?v.pk:[], PIE={photo_before:'Test strip — before',photo_after:'Test strip — after'}; const out=[];
+  ph.forEach((u,i)=>{ if(_portalFotoOk(u) && out.length<12) out.push({u:u,pie:PIE[pk[i]]||''}); }); return out; }
+function _portalVisita(d,dk){ return ((d&&d.visits)||[]).find(v=>v&&v.date===dk)||null; }
+function _portalFechaLarga(dk){ try{ return new Date(dk+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}); }catch(e){ return dk; } }
+function _portalVisitHtml(d,dk){
+  const el=document.getElementById('cp-body'); const st=x=>{ try{ if(el) el.setAttribute('data-st',x); }catch(e){} };
+  const hdr='<div class="cp-hdr" style="background:#0D2B3D;margin:0 -16px;padding:26px 20px 22px;text-align:center">'
+    +'<div style="color:#FFFFFF;font-size:22px;font-weight:300;letter-spacing:2px;font-family:Poppins,sans-serif">ASPEN SPAS</div>'
+    +'<div style="color:#1C8FA8;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;font-weight:700;margin-top:3px">Service Report</div></div>';
+  const pie='<div style="text-align:center;color:#5A6A72;font-size:13px;margin-top:24px">Questions about this visit? Call us at <a href="tel:3147765050" style="color:#134A63;font-weight:700">(314) 776-5050</a><br><span style="color:#8CA0A8;font-size:12px">Aspen Spas · 4609 McRee Ave, St. Louis, MO</span></div>';
+  const v=_portalVisita(d,dk);
+  if(!v && dk<_localDateKey(new Date(Date.now()-2*86400000))){ st('gone');   // no es de estos días: no está «subiendo», ya salió de la copia (o nunca se registró)
+    return hdr+'<div style="text-align:center;padding:56px 6px 10px"><h2 style="color:#1F2A30;font-size:20px;margin:0 0 8px;font-family:Poppins,sans-serif">This report is no longer available online</h2>'
+      +'<div style="color:#5A6A72;font-size:15px;line-height:1.5;max-width:34ch;margin:0 auto">Call us and we will gladly send you a copy.</div></div>'+pie; }
+  if(!v){ st('wait');
+    return hdr+'<div style="text-align:center;padding:56px 6px 10px"><h2 style="color:#1F2A30;font-size:20px;margin:0 0 8px;font-family:Poppins,sans-serif">Your report is not ready yet</h2>'
+      +'<div style="color:#5A6A72;font-size:15px;line-height:1.5;max-width:34ch;margin:0 auto">It is still uploading from our technician’s phone. Please try again in a few minutes.</div>'
+      +'<button type="button" id="cp-retry" style="margin-top:20px;min-height:48px;padding:12px 26px;border:0;border-radius:12px;background:#134A63;color:#fff;font-size:16px;font-weight:700;font-family:inherit;cursor:pointer">Try again</button></div>'+pie; }
+  st('visit');
+  const card=(t,inner)=>'<div class="cp-card" style="background:#FFFFFF;border:1px solid #DFE9EC;border-radius:12px;padding:14px 16px;margin-bottom:10px"><div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#5A6A72;font-weight:700;margin-bottom:8px">'+t+'</div>'+inner+'</div>';
+  const hecho=v.status!=='not_done', tech=String(v.tech||'').trim().split(/\s+/)[0];
+  let h=hdr+'<div style="padding-top:18px"><div style="color:#1C8FA8;font-size:13px;font-weight:700">'+esc(_portalFechaLarga(dk))+'</div>'
+    +'<h2 style="color:#1F2A30;font-size:22px;line-height:1.25;margin:2px 0 4px;font-family:Poppins,sans-serif;overflow-wrap:anywhere">'+esc(_portalNombre(d.name||''))+'</h2>'
+    +'<div style="color:#5A6A72;font-size:14px;margin-bottom:14px">'+(hecho?(tech?'Serviced by '+esc(tech):'Spa serviced'):'We were not able to service your spa on this visit. We will reach out to reschedule.')+'</div>';
+  if(hecho){
+    const L=_portalLect(v.readings);
+    if(L.filas.length||L.extra.length){
+      const hayA=L.filas.some(f=>f.a!==''), td='padding:7px 0;border-top:1px solid #EEF3F5;font-size:15px;color:#1F2A30', th='font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#8CA0A8;font-weight:700;padding-bottom:4px;text-align:right';
+      let t='<table style="width:100%;border-collapse:collapse"><tr><th style="'+th+';text-align:left"></th>'+(hayA?'<th style="'+th+'">Before</th>':'')+'<th style="'+th+'">'+(hayA?'After':'Result')+'</th></tr>';
+      L.filas.forEach(f=>{ t+='<tr><td style="'+td+'">'+esc(f.l)+'</td>'+(hayA?'<td style="'+td+';text-align:right;color:#5A6A72;width:64px">'+esc(f.a)+'</td>':'')+'<td style="'+td+';text-align:right;font-weight:700;width:64px">'+esc(f.d!==''?f.d:(hayA?'':f.a))+'</td></tr>'; });
+      L.extra.forEach(x=>{ t+='<tr><td style="'+td+'">'+esc(x[0])+'</td>'+(hayA?'<td style="'+td+'"></td>':'')+'<td style="'+td+';text-align:right;font-weight:700">'+esc(x[1])+'</td></tr>'; });
+      h+=card('Water test',t+'</table>');
+    }
+    const q=Object.entries((v.chemicals&&typeof v.chemicals==='object')?v.chemicals:{}).filter(([,x])=>x&&String(x)!=='0');
+    if(q.length) h+=card('Chemicals added','<div>'+q.map(([k,x])=>{ const m=_portalQuim(k); return '<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid #EEF3F5;font-size:15px;color:#1F2A30"><span style="overflow-wrap:anywhere">'+esc(m[0])+'</span><span style="font-weight:700;white-space:nowrap">'+esc(String(x))+(m[1]?' '+esc(m[1]):'')+'</span></div>'; }).join('')+'</div>');
+    const ts=_portalTareas(v), WL={low:'low',normal:'normal',full:'full'}, wl=WL[v.wl]||'';
+    if(ts.length||wl) h+=card('What we did',ts.map(x=>'<div style="display:flex;gap:9px;padding:5px 0;font-size:15px;color:#1F2A30"><span style="color:#166534;font-weight:700">✓</span><span>'+esc(x)+'</span></div>').join('')
+      +(wl?'<div style="font-size:14px;color:#5A6A72;margin-top:'+(ts.length?'8':'0')+'px">Water level when we left: <strong style="color:#1F2A30">'+wl+'</strong></div>':''));
+    const fs=_portalFotos(v);
+    if(fs.length) h+=card('Photos','<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">'+fs.map((f,i)=>'<a class="cp-ph" href="'+esc(f.u)+'" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:#5A6A72;font-size:13px"><img src="'+esc(f.u)+'" alt="'+esc(f.pie||('Photo '+(i+1)))+'" referrerpolicy="no-referrer" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px;border:1px solid #DFE9EC;display:block;background:#EEF3F5">'+(f.pie?'<span style="display:block;margin-top:4px">'+esc(f.pie)+'</span>':'')+'</a>').join('')+'</div>');
+    h+='<div id="cp-acc" style="margin-top:16px"><button type="button" id="cp-pdf" style="display:block;width:100%;min-height:52px;border:0;border-radius:12px;background:#134A63;color:#fff;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer">Download PDF</button>'
+      +'<div id="cp-pdf-st" role="status" style="font-size:14px;color:#5A6A72;margin:8px 2px 0;min-height:1.4em"></div>'
+      +'<button type="button" id="cp-print" style="display:block;width:100%;min-height:46px;margin-top:4px;border:1.5px solid #DFE9EC;border-radius:12px;background:#FFFFFF;color:#1F2A30;font-size:15.5px;font-weight:700;font-family:inherit;cursor:pointer">Print</button></div>';
+  }
+  return h+pie+'</div>';
+}
+function _portalVisitWire(el){
+  try{ const r=el.querySelector('#cp-retry'); if(r) r.onclick=()=>{ el.innerHTML='<div style="text-align:center;padding:80px 0;color:#5A6A72;font-size:15px">Loading your service report…</div>'; try{ window._portalLoad(); }catch(e){} };
+    const b=el.querySelector('#cp-pdf'); if(b) b.onclick=_portalPdf;
+    const pr=el.querySelector('#cp-print'); if(pr) pr.onclick=()=>{ const ims=Array.from(document.querySelectorAll('#cp-body img')); Promise.race([Promise.all(ims.map(im=>im.complete?Promise.resolve():new Promise(ok=>{ im.addEventListener('load',ok); im.addEventListener('error',ok); }))),new Promise(ok=>setTimeout(ok,5000))]).then(()=>{ try{ window.print(); }catch(e){} }); };   // por si el PDF no baja en ese teléfono
+  }catch(e){ dbgWarn('portal wire',e); }
+}
+/* PDF en el teléfono del cliente (jsPDF de cdnjs, a demanda). Leer los bytes de las fotos pide CORS en el almacén; sin eso, o sin la
+   librería, se abre la vista de imprimir («Save as PDF»), que no necesita nada. */
+let _portalPdfBusy=false;
+function _portalPdf(){
+  const d=window._portalData, v=_portalVisita(d,PORTAL_VISIT); if(_portalPdfBusy||!v) return; _portalPdfBusy=true;
+  const b=document.getElementById('cp-pdf'), dice=t=>{ const s=document.getElementById('cp-pdf-st'); if(s) s.textContent=t; }; if(b) b.disabled=true; dice('Preparing your PDF…');
+  const tope=(p,ms)=>new Promise((ok,no)=>{ const t=setTimeout(()=>no(new Error('tiempo')),ms); p.then(x=>{ clearTimeout(t); ok(x); },e=>{ clearTimeout(t); no(e); }); });
+  const aJpeg=blob=>new Promise((ok,no)=>{ const url=URL.createObjectURL(blob), im=new Image();
+    im.onload=()=>{ try{ const k=Math.min(1,1400/Math.max(im.naturalWidth,im.naturalHeight)), w=Math.max(1,Math.round(im.naturalWidth*k)), h=Math.max(1,Math.round(im.naturalHeight*k)), c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,w,h); x.drawImage(im,0,0,w,h); ok({d:c.toDataURL('image/jpeg',.82),w:w,h:h}); }catch(e){ no(e); } URL.revokeObjectURL(url); };
+    im.onerror=()=>{ URL.revokeObjectURL(url); no(new Error('imagen')); }; im.src=url; });
+  const fotos=_portalFotos(v), bajadas=[];
+  const baja=i=> i>=fotos.length ? Promise.resolve(bajadas) : tope(fetch(fotos[i].u,{mode:'cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}).then(r=>{ if(!r.ok) throw new Error('foto '+r.status); return r.blob(); }).then(aJpeg),25000).then(f=>{ f.pie=fotos[i].pie; bajadas.push(f); return baja(i+1); });
+  const lib=()=> (window.jspdf&&window.jspdf.jsPDF) ? Promise.resolve() : tope(new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'; s.onload=()=>((window.jspdf&&window.jspdf.jsPDF)?ok():no(new Error('jspdf'))); s.onerror=()=>no(new Error('jspdf')); document.head.appendChild(s); }),20000);
+  const ansi=s=>String(s==null?'':s).replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/…/g,'...').replace(/[^\x0A\x20-\x7E -ÿ]/g,'').replace(/ {2,}/g,' ').trim();
+  const haz=fs=>{
+    const J=window.jspdf.jsPDF, doc=new J({unit:'pt',format:'letter'}), W=612, H=792, M=48, A=W-2*M; let y;
+    const sitio=al=>{ if(y+al>H-58){ doc.addPage(); y=M+6; } };
+    const titulo=(t,sigue)=>{ sitio(46+(sigue||17)); y+=10; doc.setDrawColor(223,233,236); doc.setLineWidth(1); doc.line(M,y,W-M,y); y+=20; doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(28,143,168); doc.text(t.toUpperCase(),M,y,{charSpace:1.1}); y+=16; };
+    doc.setFillColor(13,43,61); doc.rect(0,0,W,80,'F'); doc.setFont('helvetica','normal'); doc.setFontSize(20); doc.setTextColor(255,255,255); doc.text('ASPEN SPAS',M,44,{charSpace:2.4});
+    doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(28,143,168); doc.text('SERVICE REPORT',M,60,{charSpace:1.5});
+    y=80+34; doc.setFontSize(10); doc.setTextColor(28,143,168); doc.text(ansi(_portalFechaLarga(PORTAL_VISIT)),M,y); y+=24;
+    doc.setFontSize(21); doc.setTextColor(31,42,48); doc.splitTextToSize(ansi(_portalNombre(d.name||'')),A).forEach(l=>{ doc.text(l,M,y); y+=25; });
+    const tech=String(v.tech||'').trim().split(/\s+/)[0]; doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.setTextColor(90,106,114); doc.text(ansi(tech?'Serviced by '+tech:'Spa serviced'),M,y); y+=8;
+    const L=_portalLect(v.readings);
+    if(L.filas.length||L.extra.length){ titulo('Water test'); const hayA=L.filas.some(f=>f.a!==''), cA=W-M-90, cD=W-M;
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(140,160,168); if(hayA) doc.text('BEFORE',cA,y,{align:'right'}); doc.text(hayA?'AFTER':'RESULT',cD,y,{align:'right'}); y+=15;
+      const fila=(l,a,dd)=>{ sitio(18); doc.setFont('helvetica','normal'); doc.setFontSize(11.5); doc.setTextColor(31,42,48); doc.text(ansi(l),M,y); if(hayA&&a!==''){ doc.setTextColor(90,106,114); doc.text(ansi(a),cA,y,{align:'right'}); } doc.setFont('helvetica','bold'); doc.setTextColor(31,42,48); doc.text(ansi(dd),cD,y,{align:'right'}); y+=18; };
+      L.filas.forEach(f=>fila(f.l,f.a,f.d!==''?f.d:(hayA?'':f.a))); L.extra.forEach(x=>fila(x[0],'',x[1])); }
+    const q=Object.entries((v.chemicals&&typeof v.chemicals==='object')?v.chemicals:{}).filter(([,x])=>x&&String(x)!=='0');
+    if(q.length){ titulo('Chemicals added'); q.forEach(([k,x])=>{ const m=_portalQuim(k); sitio(18); doc.setFont('helvetica','normal'); doc.setFontSize(11.5); doc.setTextColor(31,42,48); doc.text(ansi(m[0]),M,y); doc.setFont('helvetica','bold'); doc.text(ansi(String(x)+(m[1]?' '+m[1]:'')),W-M,y,{align:'right'}); y+=18; }); }
+    const ts=_portalTareas(v), wl=({low:'low',normal:'normal',full:'full'})[v.wl]||'';
+    if(ts.length||wl){ titulo('What we did'); doc.setFont('helvetica','normal'); doc.setFontSize(11.5); doc.setTextColor(31,42,48);
+      ts.forEach(t=>{ const ls=doc.splitTextToSize(ansi(t),A-16); sitio(17*ls.length); doc.text('-',M,y); ls.forEach(l=>{ doc.text(l,M+16,y); y+=17; }); });
+      if(wl){ sitio(18); doc.setTextColor(90,106,114); doc.text('Water level when we left: '+wl,M,y+2); y+=20; } }
+    if(fs.length){ const G=12, cw=(A-G)/2, alto=f=>Math.min(cw*f.h/f.w,cw); titulo('Photos',Math.max.apply(null,fs.slice(0,2).map(alto))+G+16); let i=0;
+      while(i<fs.length){ const fl=fs.slice(i,i+2), al=fl.map(alto), mx=Math.max.apply(null,al); sitio(mx+G+16);
+        fl.forEach((f,j)=>{ const h=al[j], w=Math.min(cw,h*f.w/f.h), x0=M+j*(cw+G); doc.addImage(f.d,'JPEG',x0+(cw-w)/2,y,w,h,undefined,'FAST'); if(f.pie){ doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90,106,114); doc.text(ansi(f.pie),x0+cw/2,y+mx+11,{align:'center'}); } });
+        y+=mx+G+16; i+=2; } }
+    const n=doc.getNumberOfPages(); for(let k=1;k<=n;k++){ doc.setPage(k); doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(140,160,168); doc.text('Aspen Spas · St. Louis, MO · (314) 776-5050',M,H-30); doc.text('Page '+k+' of '+n,W-M,H-30,{align:'right'}); }
+    doc.save('Aspen-Spas-Service-Report-'+PORTAL_VISIT+'.pdf');
+  };
+  const imprime=()=>{ dice('We opened the print view instead. Choose “Save as PDF” there.'); const ims=Array.from(document.querySelectorAll('#cp-body img'));
+    return tope(Promise.all(ims.map(im=>im.complete?Promise.resolve():new Promise(ok=>{ im.addEventListener('load',ok); im.addEventListener('error',ok); }))),5000).catch(()=>{}).then(()=>{ try{ window.print(); }catch(e){} }); };
+  baja(0).then(fs=>lib().then(()=>{ haz(fs); dice('Your PDF was saved. Look in Downloads or Files.'); })).catch(()=>imprime()).then(()=>{ _portalPdfBusy=false; if(b) b.disabled=false; });
 }
 function _portalHtml(d){
   const fmtD=s=>{ try{ return new Date(s+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}); }catch(e){ return s; } };
   const readingsRow=r=>{
     if(!r) return '';
-    const items=Object.entries(r).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>'<span style="background:#F4E7DA;border-radius:6px;padding:3px 9px;font-size:13px;color:#134A63;font-weight:600">'+esc(String(k).toUpperCase())+': '+esc(String(v))+'</span>');
+    /* v1.14.0 — las lecturas vienen por momento (reading_before / reading_after / pruebas sueltas): se muestra la de DESPUÉS
+       y, si no hay, la de antes. Las copias viejas (planas) se leen igual. Antes aquí salía «READING_BEFORE: [object Object]». */
+    const L=_portalLect(r), vistos={};
+    const items=L.filas.map(f=>[f.c,(f.d!==''?f.d:f.a)]).concat(L.extra).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>'<span style="background:#F4E7DA;border-radius:6px;padding:3px 9px;font-size:13px;color:#134A63;font-weight:600">'+esc(k)+': '+esc(String(v))+'</span>');
     return items.length?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'+items.join('')+'</div>':'';
   };
   const chemRow=ch=>{
     if(!ch) return '';
-    const items=Object.entries(ch).filter(([,v])=>v&&v!=='0').map(([k,v])=>esc(k)+' ('+esc(String(v))+')');
+    const items=Object.entries(ch).filter(([,v])=>v&&v!=='0').map(([k,v])=>{ const m=_portalQuim(k); return esc(m[0])+' ('+esc(String(v))+(m[1]?' '+esc(m[1]):'')+')'; });   // v1.14.0 — nombre y unidad, no el código interno
     return items.length?'<div style="font-size:13px;color:#5A6A72;margin-top:5px">Chemicals: '+items.join(' · ')+'</div>':'';
   };
   const photoRow=ph=>{
+    ph=(ph||[]).filter(_portalFotoOk);   // v1.14.0 — solo direcciones https del almacén de este proyecto
     if(!ph||!ph.length) return '';
     return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'+ph.map(u=>'<a href="'+esc(u)+'" target="_blank" rel="noopener" style="line-height:0;border-radius:8px;overflow:hidden;border:1px solid #DFE9EC"><img src="'+esc(u)+'" style="width:92px;height:92px;object-fit:cover;display:block"></a>').join('')+'</div>';
   };
-  const visits=(d.visits||[]).map(v=>{
+  const visits=(d.visits||[]).slice(0,12).map(v=>{
     const done=v.status!=='not_done';
     return '<div style="background:#FFFFFF;border:1px solid #DFE9EC;border-radius:12px;padding:14px 16px;margin-bottom:10px">'
       +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><strong style="color:#1F2A30;font-size:15px">'+fmtD(v.date)+'</strong>'
@@ -14727,7 +14925,7 @@ function openSystemStatus(){
 }
 /* ══════════ PRO PACK v1.3 — helpers (tanda 1) ══════════ */
 window._cSort={key:null,dir:1};
-const UI_VERSION='1.13.0';
+const UI_VERSION='1.14.0';
 function _initClientSort(){
   const th=document.getElementById('clients-thead');
   if(!th||th._sortInit) return;
@@ -18274,7 +18472,7 @@ function _svgChemBarChart(data){
 // ─── SMS summary builder ───────────────────────────────────────────────────
 // Composes a short, professional summary the tech can send to the client.
 // Length constrained to ~320 chars so it fits in one SMS segment when possible.
-function _buildVisitSummarySMS(c, v){
+function _buildVisitSummarySMS(c, v, dateKey){   // v1.14.0 — con dateKey, el mensaje de una visita hecha lleva el link de su reporte
   const firstName = clientFirstName(c.name) || (LANG==='es'?'estimado cliente':'valued customer');   // v1.9.0 — was the LAST name ("Hi Smith")
   const dateStr = (visitWhen(v) || new Date()).toLocaleDateString(LANG==='es'?'es-MX':'en-US', {month:'long', day:'numeric'});
   const timeStr = v._timestamp ? visitWhen(v).toLocaleTimeString(LANG==='es'?'es-MX':'en-US',{hour:'numeric',minute:'2-digit',hour12:true}) : '';
@@ -18325,6 +18523,7 @@ function _buildVisitSummarySMS(c, v){
     if(chemStr) msg += ` Productos: ${chemStr}.`;
     if(wlStr) msg += ` Nivel de agua: ${wlStr}.`;
     msg += ` ¡Que tenga un excelente día!`;
+    { const _lk = dateKey ? _rlLink(c, dateKey) : ''; if(_lk) msg += `\n\nSu reporte de la visita${_rlHayFotos(ck)?', con fotos':''}: ${_lk}`; }
     return msg;
   }
   let msg = `Hi ${firstName}, Aspen Spas serviced your spa today ${dateStr}${timeStr?' at '+timeStr:''}.`;
@@ -18332,8 +18531,10 @@ function _buildVisitSummarySMS(c, v){
   if(chemStr) msg += ` Chemicals: ${chemStr}.`;
   if(wlStr) msg += ` Water level: ${wlStr}.`;
   msg += ` Have a great day!`;
+  { const _lk = dateKey ? _rlLink(c, dateKey) : ''; if(_lk) msg += `\n\nYour visit report${_rlHayFotos(ck)?', with photos':''}: ${_lk}`; }
   return msg;
 }
+function _rlHayFotos(ck){ try{ return Object.values((ck&&ck.photos)||{}).some(x=>typeof x==='string'&&x); }catch(e){ return false; } }
 
 // Open the phone's SMS app with the auto-built summary pre-filled.
 // Same URL pattern as the existing techSendOnTheWaySMS helper.
@@ -18369,7 +18570,9 @@ function techSendVisitSummarySMS(cid, dateKey){
   const v = (VL[cid] && VL[cid][dateKey]);
   if(!v || v._deleted){ showToast(LANG==='es'?'Visita no encontrada':'Visit not found','warn'); return; }
   const cleanPhone = String(c.phone).replace(/[^\d+]/g,'');
-  const message = _buildVisitSummarySMS(c, v);
+  const _t0 = c.portalToken||'';
+  const message = _buildVisitSummarySMS(c, v, dateKey);   // v1.14.0 — con el link del reporte
+  try{ if(v.status==='done'){ if((c.portalToken||'')!==_t0) saveData(); _publishClientPortal(c); } }catch(e){ dbgWarn('report link publish',e); }
   const ua = navigator.userAgent || '';
   const isIOS = /iPad|iPhone|iPod/.test(ua);
   const sep = isIOS ? '&' : '?';
@@ -21106,7 +21309,7 @@ function _showForcedSmsModal(cid, dateKey, visitRecord){
   // Build the message body using the SAME builder used by the optional SMS
   // button on the daily report and visit modal — so the wording is consistent
   // everywhere the client could see it.
-  const msg = _buildVisitSummarySMS(c, visitRecord);
+  const msg = _buildVisitSummarySMS(c, visitRecord, dateKey);   // v1.14.0 — con el link del reporte (visita hecha)
 
   // Stash everything _forcedSmsSend needs to commit the visit + open SMS
   _forcedSmsCtx = { cid, dateKey, visitRecord, msg, phone: c.phone };
@@ -21975,6 +22178,7 @@ _idbHydrateIfNeeded();
 try{ _gcPhotoBackupKeys(); }catch(e){ dbgWarn('caught:',e); }
 // FIX #5 — retry pending cloud writes when the connection returns
 window.addEventListener('online',()=>{ try{ if(window._fbDirty&&fbConnected) saveToFirebase(); }catch(e){ dbgWarn('caught:',e); } });
+window.addEventListener('online',()=>{ setTimeout(()=>{ try{ _rlFlushPortal(); }catch(e){ dbgWarn('caught:',e); } },3000); });   // v1.14.0
 // Safety net — open the client profile even if the row's inline onclick
 // was lost (stale cache, exotic re-render). Skips if vc already ran (<350ms).
 document.addEventListener('click',e=>{
@@ -22091,6 +22295,7 @@ window.addEventListener('pagehide',()=>{
   try{ _flushLocalSave(); }catch(e){ dbgWarn('flush local',e); }      // MEJORA #1
   try{ if(_stfT){ clearTimeout(_stfT); _saveToFirebaseNow(); } }catch(e){ dbgWarn('caught:',e); }
 });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(()=>{ try{ _rlFlushPortal(); }catch(e){ dbgWarn('caught:',e); } },1500); });   // v1.14.0 — al volver de Mensajes
 // FIX — iOS Safari doesn't always fire pagehide; visibilitychange does.
 document.addEventListener('visibilitychange',()=>{
   try{
